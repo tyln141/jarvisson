@@ -11,30 +11,45 @@ class ToolRegistryError(ValueError):
     """Raised when a tool name or argument set is not registered."""
 
 
+MAX_STRING_LENGTH = 8000
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
     description: str
     parameters: dict[str, Any]
-    risk_level: str = "read"
+    risk_level: str = "write"
+    # True when the tool returns content from an untrusted source (screen,
+    # web, third-party text). The gateway then requires approval for write
+    # actions until the next user turn.
+    taints_context: bool = False
+
+
+# Explicit allowlists. Anything not listed is "write" (fail-closed).
+READ_TOOLS = frozenset(
+    {
+        "sys_info",
+        "hardware_inventory",
+        "get_weather",
+        "get_calendar_events",
+        "get_reminders",
+        "get_youtube_channel_report",
+        "analyze_screen",
+        "list_project_files",
+        "analyze_project",
+    }
+)
+HIGH_TOOLS: frozenset[str] = frozenset()  # shell_run is allowlisted read-only diagnostics
+TAINTING_TOOLS = frozenset({"analyze_screen", "get_youtube_channel_report"})
 
 
 def _risk_for(name: str) -> str:
-    if name == "shell_run":
+    if name in HIGH_TOOLS:
         return "high"
-    if name in {
-        "open_app",
-        "add_calendar_event",
-        "delete_calendar_event",
-        "add_reminder",
-        "send_whatsapp_message",
-        "save_whatsapp_contact",
-        "save_memory",
-        "delete_memory",
-        "play_media",
-    }:
-        return "write"
-    return "read"
+    if name in READ_TOOLS:
+        return "read"
+    return "write"
 
 
 class ToolRegistry:
@@ -46,12 +61,14 @@ class ToolRegistry:
     def from_declarations(cls, declarations: list[dict[str, Any]]) -> "ToolRegistry":
         registry = cls()
         for declaration in declarations:
+            name = str(declaration.get("name", "")).strip()
             registry.register(
                 ToolSpec(
-                    name=str(declaration.get("name", "")).strip(),
+                    name=name,
                     description=str(declaration.get("description", "")),
                     parameters=dict(declaration.get("parameters") or {}),
-                    risk_level=_risk_for(str(declaration.get("name", ""))),
+                    risk_level=_risk_for(name),
+                    taints_context=name in TAINTING_TOOLS,
                 )
             )
         return registry
@@ -74,6 +91,33 @@ class ToolRegistry:
     def names(self) -> tuple[str, ...]:
         with self._lock:
             return tuple(sorted(self._tools))
+
+    def coerce_args(self, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
+        """Normalize model output: drop undeclared keys, coerce "true"/"5" strings."""
+        spec = self.get(name)
+        values = args or {}
+        if not isinstance(values, dict):
+            raise ToolRegistryError(f"{name} için araç argümanları nesne olmalı.")
+        properties = spec.parameters.get("properties") or {}
+        clean: dict[str, Any] = {}
+        for key, value in values.items():
+            if key not in properties:
+                continue
+            expected = str((properties.get(key) or {}).get("type", ""))
+            if expected == "BOOLEAN" and isinstance(value, str):
+                lowered = value.strip().lower()
+                if lowered in {"true", "1", "yes", "evet"}:
+                    value = True
+                elif lowered in {"false", "0", "no", "hayir", "hayır"}:
+                    value = False
+            elif expected == "NUMBER" and isinstance(value, str):
+                try:
+                    number = float(value.strip())
+                    value = int(number) if number.is_integer() else number
+                except ValueError:
+                    pass
+            clean[key] = value
+        return clean
 
     def validate(self, name: str, args: dict[str, Any] | None) -> ToolSpec:
         spec = self.get(name)
@@ -98,6 +142,8 @@ class ToolRegistry:
             "ARRAY": list,
         }
         for key, value in values.items():
+            if isinstance(value, str) and len(value) > MAX_STRING_LENGTH:
+                raise ToolRegistryError(f"{name}.{key} çok uzun (en fazla {MAX_STRING_LENGTH}).")
             expected_name = str((properties.get(key) or {}).get("type", ""))
             expected = type_map.get(expected_name)
             if expected is None or value is None:

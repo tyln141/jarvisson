@@ -3,13 +3,21 @@ __pycache__/
 *.pyc
 .DS_Store
 .vscode/
+.vs/
 .claude/
 .swift-cache/
 .swift-home/
 
 config/api_keys.json
 memory/memory.json
+memory/memory.json.tmp
+memory/memory.json.corrupt-*
 memory/phone_book.json
+
+# Yerel veri / günlükler (kod değil)
+data/
+*.db
+*.log
 
 # Generated project-analysis reports
 reports/

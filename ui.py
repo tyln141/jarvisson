@@ -1364,6 +1364,72 @@ class JarvisUI:
     def play_error_sfx(self):
         self._dispatch_ui(self.sound.play_error)
 
+    # ── Onay penceresi (Policy Engine / Approval Broker) ─────────────────────
+    def request_approval(self, request_id: str, title: str, detail: str, on_result):
+        """Show an approval dialog. ``on_result(bool)`` is called exactly once
+        per user answer. Any thread may call this."""
+        self._dispatch_ui(self._show_approval_now, request_id, title, detail, on_result)
+
+    def dismiss_approval(self, request_id: str):
+        self._dispatch_ui(self._dismiss_approval_now, request_id)
+
+    def _show_approval_now(self, request_id, title, detail, on_result):
+        dialogs = self.__dict__.setdefault("_approval_dialogs", {})
+        top = tk.Toplevel(self.root)
+        top.title("JARVIS — Onay")
+        top.configure(bg=C_BG)
+        top.resizable(False, False)
+        top.attributes("-topmost", True)
+        state = {"done": False}
+
+        def finish(approved: bool):
+            if state["done"]:
+                return
+            state["done"] = True
+            dialogs.pop(request_id, None)
+            try:
+                top.destroy()
+            except tk.TclError:
+                pass
+            try:
+                on_result(bool(approved))
+            except Exception as exc:
+                print(f"[UI] Onay geri çağrısı başarısız: {type(exc).__name__}: {exc}")
+
+        tk.Label(top, text=title, bg=C_BG, fg=C_ORG, font=font_body_bold(14),
+                 anchor="w").pack(fill="x", padx=22, pady=(18, 6))
+        tk.Label(top, text=detail, bg=C_BG, fg=C_TEXT, font=font_body(11),
+                 justify="left", anchor="w", wraplength=440).pack(fill="x", padx=22, pady=(0, 14))
+        buttons = tk.Frame(top, bg=C_BG)
+        buttons.pack(fill="x", padx=22, pady=(0, 18))
+        deny_btn = tk.Button(buttons, text="REDDET", width=14, bg=C_DIM, fg=C_RED,
+                             activebackground=C_DIMMER, activeforeground=C_RED,
+                             relief="flat", font=font_body_bold(11),
+                             command=lambda: finish(False))
+        allow_btn = tk.Button(buttons, text="ONAYLA", width=14, bg=C_DIM, fg=C_GREEN,
+                              activebackground=C_DIMMER, activeforeground=C_GREEN,
+                              relief="flat", font=font_body_bold(11),
+                              command=lambda: finish(True))
+        deny_btn.pack(side="left")
+        allow_btn.pack(side="right")
+        top.protocol("WM_DELETE_WINDOW", lambda: finish(False))
+        top.bind("<Escape>", lambda _e: finish(False))
+
+        top.update_idletasks()
+        width, height = top.winfo_reqwidth(), top.winfo_reqheight()
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - width) // 2)
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - height) // 2)
+        top.geometry(f"+{x}+{y}")
+        top.lift()
+        top.focus_force()
+        deny_btn.focus_set()  # Enter/Space never approves by default
+        dialogs[request_id] = finish
+
+    def _dismiss_approval_now(self, request_id):
+        finish = self.__dict__.get("_approval_dialogs", {}).get(request_id)
+        if finish:
+            finish(False)
+
     def wake_up(self):
         """Çift alkışla tetiklenir — pencereyi öne getirir."""
         self._dispatch_ui(self._wake_up_now)

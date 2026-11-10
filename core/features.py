@@ -1,0 +1,41 @@
+"""Feature flags — rollback levers.
+
+Precedence: environment (``JARVIS_FEATURE_<NAME>=0|1``) > user config
+``features`` object > built-in default.  The language model has no tool that
+can change either source.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Callable
+
+DEFAULTS: dict[str, bool] = {
+    "policy_enforce": True,
+    "audit_log": True,
+}
+
+_FALSE = {"0", "false", "off", "no", "hayir", "hayır"}
+_TRUE = {"1", "true", "on", "yes", "evet"}
+
+
+def _config_features() -> dict:
+    try:
+        from app_config import get_app_config_value
+
+        value = get_app_config_value("features", {})
+        return value if isinstance(value, dict) else {}
+    except Exception:
+        return {}
+
+
+def is_enabled(name: str, *, config_reader: Callable[[], dict] | None = None) -> bool:
+    env_value = os.environ.get(f"JARVIS_FEATURE_{name.upper()}", "").strip().lower()
+    if env_value in _FALSE:
+        return False
+    if env_value in _TRUE:
+        return True
+    configured = (config_reader or _config_features)().get(name)
+    if isinstance(configured, bool):
+        return configured
+    return DEFAULTS.get(name, False)

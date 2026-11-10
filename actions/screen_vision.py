@@ -47,8 +47,62 @@ def _get_active_window_title() -> str:
         return ""
 
 
+class _RECT(ctypes.Structure):
+    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+
+def _active_window_region() -> dict | None:
+    """Foreground window rectangle in physical pixels, or None if unavailable.
+
+    The calling thread is made per-monitor DPI aware only for the duration of
+    the query (per-thread, so the Tk UI is unaffected) so the coordinates
+    match what ``mss`` captures on scaled displays."""
+    try:
+        user32 = ctypes.windll.user32
+        previous = None
+        try:
+            previous = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+        except Exception:
+            previous = None
+        try:
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd or user32.IsIconic(hwnd):
+                return None
+            rect = _RECT()
+            if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return None
+        finally:
+            if previous:
+                try:
+                    user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(previous))
+                except Exception:
+                    pass
+        width, height = rect.right - rect.left, rect.bottom - rect.top
+        if width < 32 or height < 32:
+            return None
+        return {"left": rect.left, "top": rect.top, "width": width, "height": height}
+    except Exception:
+        return None
+
+
+def _clip_region_to_screen(region: dict, virtual: dict) -> dict | None:
+    """Intersect a window rectangle with the virtual desktop (maximized windows
+    report off-screen borders)."""
+    left = max(region["left"], virtual["left"])
+    top = max(region["top"], virtual["top"])
+    right = min(region["left"] + region["width"], virtual["left"] + virtual["width"])
+    bottom = min(region["top"] + region["height"], virtual["top"] + virtual["height"])
+    if right - left < 32 or bottom - top < 32:
+        return None
+    return {"left": left, "top": top, "width": right - left, "height": bottom - top}
+
+
 def _capture_active_window() -> tuple[bool, str, str]:
-    """Ekran görüntüsü al. (ok, file_path, window_title) döndürür."""
+    """Ekran görüntüsü al. (ok, file_path, window_title) döndürür.
+
+    Yalnızca aktif pencere yakalanır. Pencere alınamazsa birincil monitörün
+    tamamı yakalanır ve bu, dönen başlıkta açıkça belirtilir."""
     if not HAS_MSS:
         return False, "mss kütüphanesi kurulu değil. 'pip install mss' ile kur.", ""
 
@@ -56,8 +110,14 @@ def _capture_active_window() -> tuple[bool, str, str]:
 
     try:
         with mss.mss() as sct:
-            monitor = sct.monitors[1]  # birinci gerçek monitör
-            screenshot = sct.grab(monitor)
+            region = _active_window_region()
+            if region is not None:
+                region = _clip_region_to_screen(region, sct.monitors[0])
+            if region is not None:
+                screenshot = sct.grab(region)
+            else:
+                screenshot = sct.grab(sct.monitors[1])  # yedek: birincil monitör
+                window_title = f"{window_title} (pencere alınamadı; tüm ekran)".strip()
             img = Image.frombytes("RGB", screenshot.size, screenshot.bgra, "raw", "BGRX")
     except Exception as exc:
         return False, f"Ekran görüntüsü alınamadı: {exc}", ""

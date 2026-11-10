@@ -1,9 +1,12 @@
-# JARVIS Windows — Gerekli paketler
-google-genai
-SpeechRecognition
+# JARVIS Windows — Gerekli paketler (üst sınırlar bir sonraki major sürümdür;
+# alt sınırlar bu kod tabanıyla doğrulanan sürümlerdir)
+google-genai>=2.22,<3
+SpeechRecognition>=3.17,<4
 PyAudioWPatch==0.2.12.9
-psutil
-Pillow
-requests
-pyperclip
-mss
+psutil>=7.2,<8
+Pillow>=12.3,<13
+requests>=2.34,<3
+pyperclip>=1.11,<2
+mss>=10.2,<11
+# WhatsApp send_now otomatik gönderimi için (yoksa "kurulu değil" döner)
+PyAutoGUI>=0.9.54,<1

@@ -23,7 +23,7 @@ from google.genai import types  # type: ignore[reportMissingImports]
 
 from app_config import get_app_config_value
 from ui import JarvisUI
-from memory.memory_manager import load_memory, update_memory, delete_memory, format_memory_for_prompt
+from memory.memory_manager import load_memory, save_user_memory, delete_memory, format_memory_for_prompt
 from actions.open_app import open_app
 from actions.sys_info  import sys_info
 from actions.hardware_inventory import get_hardware_inventory
@@ -124,9 +124,9 @@ TOOL_DECLARATIONS = [
     {
         "name": "get_calendar_events",
         "description": (
-            "Takvim (Google Calendar) etkinliklerini okur. "
-            "Bugun, yarin, siradaki etkinlik veya yaklasan ajandayi ozetler. "
-            "Kullanici toplanti, takvim, ajanda, etkinlik veya gunluk programini sordugunda kullan."
+            "Google Calendar'i tarayicida acar. Etkinlikleri OKUYAMAZ ve ozetleyemez; "
+            "kullaniciya takvimin acildigini ve etkinliklere oradan bakabilecegini soyle. "
+            "Kullanici takvim, ajanda veya toplantilarini sordugunda kullan."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -149,9 +149,9 @@ TOOL_DECLARATIONS = [
     {
         "name": "add_calendar_event",
         "description": (
-            "Takvim (Google Calendar) servisine yeni etkinlik ekler. "
-            "Kullanici toplanti, randevu, takvime ekleme veya etkinlik olusturma isterse kullan. "
-            "Baslangic tarihini gercek tarih/saat olarak ver; bitis verilmezse varsayilan sure kullanilir."
+            "Google Calendar'da yeni etkinlik TASLAGI acar (tarayicida, kullanici kaydeder); "
+            "etkinligi kendisi kaydetmez. Kullanici toplanti, randevu veya etkinlik eklemek isterse kullan. "
+            "Baslangic tarihini gercek tarih/saat olarak ver."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -191,9 +191,8 @@ TOOL_DECLARATIONS = [
     {
         "name": "delete_calendar_event",
         "description": (
-            "Takvim (Google Calendar) servisinden etkinlik siler. "
-            "Kullanici bir toplantiyi, randevuyu veya takvim kaydini silmek istediginde kullan. "
-            "Ayni ada birden fazla etkinlik varsa dogru kaydi bulmak icin baslangic tarihini gercek tarih/saat olarak ver."
+            "Google Calendar'i tarayicida acar; etkinligi KENDISI SILEMEZ, kullanici oradan siler. "
+            "Kullanici bir toplantiyi veya randevuyu silmek istediginde kullan ve silinmedigini acikca soyle."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -221,9 +220,9 @@ TOOL_DECLARATIONS = [
     {
         "name": "get_reminders",
         "description": (
-            "Hatırlatıcılar (Microsoft To-Do) listesini okur. "
-            "Bugunku, yaklasan, geciken veya tum acik animsaticilari ozetler. "
-            "Kullanici hatirlatma, animsatici, reminder veya yapilacaklar listesini sordugunda kullan."
+            "Microsoft To-Do'yu tarayicida acar. Hatirlaticilari OKUYAMAZ ve ozetleyemez; "
+            "kullaniciya listenin acildigini soyle. "
+            "Kullanici hatirlatma, animsatici veya yapilacaklar listesini sordugunda kullan."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -247,9 +246,8 @@ TOOL_DECLARATIONS = [
     {
         "name": "add_reminder",
         "description": (
-            "Hatırlatıcılar (Microsoft To-Do) uygulamasina yeni bir animsatici ekler. "
-            "Kullanici 'hatirlat', 'animsatici ekle', 'reminder kur' dediginde kullan. "
-            "Goreli zaman ifadelerini bugunku tarih baglamina gore due_iso alanina ISO formatinda cevir."
+            "Microsoft To-Do'yu tarayicida acar; animsaticiyi KENDISI EKLEMEZ, kullanici oradan ekler. "
+            "Kullanici 'hatirlat', 'animsatici ekle' dediginde kullan ve eklenmedigini acikca soyle."
         ),
         "parameters": {
             "type": "OBJECT",
@@ -297,7 +295,11 @@ TOOL_DECLARATIONS = [
     },
     {
         "name": "shell_run",
-        "description": "Windows komut satırı komutu çalıştırır. Dosya işlemleri, sistem yönetimi.",
+        "description": (
+            "Yalnizca salt-okunur Windows tani komutlarini calistirir: "
+            "getmac, hostname, ipconfig, netstat, nslookup, ping, systeminfo, tasklist, tracert, where, whoami. "
+            "Dosya islemi, kabuk zinciri, yol ve baska komut desteklenmez."
+        ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
@@ -399,7 +401,7 @@ TOOL_DECLARATIONS = [
             "properties": {
                 "category": {
                     "type": "STRING",
-                    "description": "identity | preferences | projects | notes"
+                    "description": "Yalnizca: identity | preferences | projects | notes"
                 },
                 "key":   {"type": "STRING", "description": "Kısa anahtar (örn. 'name')"},
                 "value": {"type": "STRING", "description": "Değer (İngilizce)"}
@@ -576,7 +578,11 @@ class JarvisLive:
         self._pending_text = deque()
         self._pending_text_lock = threading.Lock()
         self._wake_detector = WakeGestureDetector(on_wake=self.ui.wake_up)
-        self.agent_core     = AgentCore(TOOL_REGISTRY, self._shutdown_requested)
+        self.agent_core     = AgentCore(
+            TOOL_REGISTRY,
+            self._shutdown_requested,
+            approval_requester=self._request_approval_via_ui,
+        )
 
         self.ui.on_text_command  = self._on_text_command
         self.ui.on_pause_toggle  = self._on_pause_toggle
@@ -626,6 +632,24 @@ class JarvisLive:
     def _on_effects_state_change(self, enabled: bool):
         pass
 
+    async def _request_approval_via_ui(self, request) -> bool:
+        """Ask the user on the HUD. Resolves False on cancel/timeout/close."""
+        loop = asyncio.get_running_loop()
+        future = loop.create_future()
+
+        def _answer(approved: bool) -> None:
+            def _set() -> None:
+                if not future.done():
+                    future.set_result(bool(approved))
+            loop.call_soon_threadsafe(_set)
+
+        self.ui.write_log(f"SYS: Onay bekleniyor — {request.tool}")
+        self.ui.request_approval(request.request_id, request.title, request.detail, _answer)
+        try:
+            return await future
+        finally:
+            self.ui.dismiss_approval(request.request_id)
+
     def _focus_ui_section_for_tool(self, tool_name: str, args: dict):
         if tool_name == "sys_info":
             query = str(args.get("query", "")).strip().lower()
@@ -639,6 +663,7 @@ class JarvisLive:
     def _on_text_command(self, text: str):
         if self._paused or self._shutdown_requested.is_set():
             return
+        self.agent_core.new_user_turn()
         self.ui.write_log(f"Siz: {text}")
         if not self._loop or not self.session or self._stop_requested.is_set():
             with self._pending_text_lock:
@@ -805,7 +830,9 @@ class JarvisLive:
         print(f"[JARVIS] 🔧 {name}")
         task_id = None
         try:
-            task_id = self.agent_core.begin_tool(name, args)
+            admission = await self.agent_core.admit_tool(name, args)
+            task_id = admission.task_id
+            args = admission.args  # normalized: undeclared keys dropped, "true"/"5" coerced
         except ToolGatewayError as exc:
             result = f"Güvenlik: {exc}"
             self.ui.write_log(f"ERR: {result}")
@@ -822,13 +849,16 @@ class JarvisLive:
 
         try:
             if name == "save_memory":
-                cat = args.get("category", "notes")
-                key = args.get("key", "")
-                val = args.get("value", "")
-                if key and val:
-                    update_memory({cat: {key: {"value": val}}})
-                    print(f"[Memory] 💾 {cat}/{key}")
-                result = "ok"
+                result = await loop.run_in_executor(
+                    None,
+                    lambda: save_user_memory(
+                        args.get("category", "notes"),
+                        args.get("key", ""),
+                        args.get("value", ""),
+                    ),
+                )
+                if result == "ok":
+                    print(f"[Memory] 💾 {args.get('category', 'notes')}/{args.get('key', '')}")
 
             elif name == "delete_memory":
                 result = delete_memory(
@@ -1127,6 +1157,7 @@ class JarvisLive:
                             txt = sc.input_transcription.text.strip()
                             if txt:
                                 in_buf.append(txt)
+                                self.agent_core.new_user_turn()
                                 self.ui.mark_user_activity(True)
 
                         if sc.turn_complete:
