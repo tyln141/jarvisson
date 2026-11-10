@@ -1,0 +1,134 @@
+"""Developer tools. All paths are confined to registered workspaces; nothing touches
+JARVIS's own source unless the ``dev_self_modify`` flag is set in the environment."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from core.dynamic_tools import ToolDef, object_schema
+from engines.dev import debug_loop, gitguard, patching, runner
+from engines.system.files import FileGuardError
+
+STR = {"type": "STRING"}
+INT = {"type": "INTEGER"}
+BOOL = {"type": "BOOLEAN"}
+ARR = {"type": "ARRAY", "items": {"type": "STRING"}}
+
+
+def _ws():
+    from tools import system_tools
+    return system_tools.workspace()
+
+
+def _repo(path: str = ".") -> Path:
+    target = _ws().resolve(path)
+    return target if target.is_dir() else target.parent
+
+
+def _applier() -> patching.PatchApplier:
+    from core.jobs import default_data_dir
+    return patching.PatchApplier(_ws(), default_data_dir() / "dev_backups")
+
+
+def _safe(fn):
+    def wrapper(args: dict) -> str:
+        try:
+            return fn(args)
+        except (patching.PatchError, gitguard.GitGuardError, runner.RunnerError, FileGuardError, ValueError) as exc:
+            return f"Hata: {exc}"
+        except OSError as exc:
+            return f"Hata: {exc.strerror or exc}"
+    return wrapper
+
+
+@_safe
+def dev_patch(args: dict) -> str:
+    lines = _applier().apply(str(args.get("patch", "")), dry_run=bool(args.get("dry_run", False)))
+    return ("Kuru çalıştırma — uygulanabilir:\n" if args.get("dry_run") else "Yama uygulandı:\n") + "\n".join(lines)
+
+
+@_safe
+def dev_patch_undo(args: dict) -> str:
+    return _applier().undo_last()
+
+
+@_safe
+def git_info(args: dict) -> str:
+    return gitguard.read(_repo(str(args.get("path", "."))), str(args.get("what", "status")))
+
+
+@_safe
+def git_branch(args: dict) -> str:
+    return gitguard.create_branch(_repo(str(args.get("path", "."))), str(args.get("name", "")))
+
+
+@_safe
+def git_commit(args: dict) -> str:
+    return gitguard.commit(_repo(str(args.get("path", "."))), str(args.get("message", "")), list(args.get("paths") or []) or None)
+
+
+@_safe
+def dev_run(args: dict) -> str:
+    result = runner.run(str(args.get("command", "")), _repo(str(args.get("path", "."))), float(args.get("timeout", 120)))
+    return runner.summarize(result)
+
+
+def _referenced_files(output: str, root: Path, limit: int = 3) -> str:
+    chunks, seen = [], set()
+    for match in re.finditer(r'File "([^"]+)"', output):
+        try:
+            path = Path(_ws().resolve(match.group(1)))
+        except FileGuardError:
+            continue
+        if path in seen or not path.is_file() or _ws().is_credential_file(path):
+            continue
+        seen.add(path)
+        chunks.append(f"### {path.relative_to(root) if path.is_relative_to(root) else path}\n{path.read_text(encoding='utf-8', errors='replace')[:6000]}")
+        if len(chunks) >= limit:
+            break
+    return "\n\n".join(chunks)
+
+
+@_safe
+def dev_debug_loop(args: dict) -> str:
+    """Run tests, ask the model for a unified diff, apply it (guarded), repeat — bounded."""
+    from core import runtime as rt
+    from core.cancel import current_cancel_event
+    root = _repo(str(args.get("path", ".")))
+    command = str(args.get("command", "python -m unittest"))
+    runner.build_argv(command)  # fail fast on a disallowed command
+    runtime, applier, event = rt.get(), _applier(), current_cancel_event()
+
+    def propose(output: str) -> str:
+        prompt = ("Aşağıdaki test çıktısındaki hatayı düzelt. YALNIZCA geçerli bir unified diff döndür "
+                  "(--- a/yol, +++ b/yol, @@ hunk'ları; yollar proje köküne göreli). Açıklama yazma.\n\n"
+                  f"TEST ÇIKTISI:\n{output}\n\nİLGİLİ DOSYALAR:\n{_referenced_files(output, root)}")
+        text = runtime.llm.generate("debug", prompt)
+        text = text if isinstance(text, str) else str(getattr(text, "text", text))
+        fence = re.search(r"```(?:diff)?\n(.*?)```", text, re.S)
+        return (fence.group(1) if fence else text).strip()
+
+    report = debug_loop.run_loop(
+        lambda: runner.run(command, root, float(args.get("timeout", 180))), propose, applier.apply,
+        max_iterations=int(args.get("max_iterations", 3)), cancelled=lambda: bool(event and event.is_set()))
+    return report.text() + ("\nHer yama dev_patch_undo ile geri alınabilir." if report.patches_applied else "")
+
+
+TOOLS = [
+    ToolDef("dev_patch", "Çalışma alanındaki dosyalara unified diff uygular (hepsi-ya-hiç, yedekli, geri alınabilir). "
+            "JARVIS'in kendi kaynağı varsayılan olarak yamalanamaz. dry_run=true yalnızca doğrular.",
+            object_schema({"patch": STR, "dry_run": BOOL}, ["patch"]), dev_patch, risk="high"),
+    ToolDef("dev_patch_undo", "Son uygulanan yamayı yedekten geri alır.", object_schema(), dev_patch_undo, risk="write"),
+    ToolDef("git_info", "Git deposunu okur: what = status | diff | log | branch.",
+            object_schema({"what": STR, "path": STR}), git_info, risk="read", taints=True),
+    ToolDef("git_branch", "Yeni (korumasız) bir git dalı açar ve ona geçer.",
+            object_schema({"name": STR, "path": STR}, ["name"]), git_branch, risk="write"),
+    ToolDef("git_commit", "Değişiklikleri commit'ler. main/master/production dallarında reddedilir; push yoktur.",
+            object_schema({"message": STR, "paths": ARR, "path": STR}, ["message"]), git_commit, risk="high"),
+    ToolDef("dev_run", "Çalışma alanında izinli bir test/derleme komutu çalıştırır (python -m unittest|pytest, npm test, dotnet test…).",
+            object_schema({"command": STR, "path": STR, "timeout": INT}, ["command"]), dev_run, risk="high", timeout_s=900, taints=True),
+    ToolDef("dev_debug_loop", "Sınırlı (en çok 5) test→düzelt→tekrar döngüsü; yamalar korumalı uygulanır ve geri alınabilir.",
+            object_schema({"command": STR, "path": STR, "max_iterations": INT, "timeout": INT}), dev_debug_loop,
+            risk="high", timeout_s=1800, taints=True),
+]

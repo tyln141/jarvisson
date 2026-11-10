@@ -37,6 +37,22 @@ Temel: `v3.2-baseline` (git etiketi). Yedek zip: `C:\Users\tayla\JARVIS_BACKUPS\
 - Canlı Gemini oturumu, mikrofon ve ses çıkışı bu ortamda test edilmedi.
 - `actions/health.py` ve `actions/tts.py` projede hiçbir yerden içe aktarılmıyor (ölü kod); silinmedi, onayınızı bekliyor.
 
+## Faz 1–6 özeti (etiketler: `v3-phase3`, `v3-phase4`, `v3-phase-hud`, `v3-phase5`, `v3-phase6`)
+- **F1/F2** `core/{jobs,planner,executor,models,memory_store,skills,orchestrator,runtime}.py`, `live/`: arka plan görevleri (gerçek iptal), planlayıcı/yürütücü, bütçe, kapsamlı hafıza, skill karantinası, Live oturum sürdürme/yeniden bağlanma.
+- **F3** `engines/local/`: varsayılan konum Ankara, Open-Meteo hava, yerel saat.
+- **F4** `engines/system/`: monitör/pencere listeleme-taşıma, telemetri, çalışma alanı kum havuzu + Geri Dönüşüm Kutusu + geri alma günlüğü; `analyze_screen(target="monitor_N")`.
+- **HUD** `hud/`: Kontrol Merkezi penceresi (ikinci monitöre yerleşir), `JARVIS_FEATURE_CONTROL_CENTER=0` ile kapanır. Eski orb penceresi aynen durur.
+- **F5** `engines/creator/`: ffmpeg komut kurucuları, vurgu puanlama/SRT, kapak, Premiere XML, After Effects JSX, taslak/takvim, YouTube OAuth(PKCE)+yayın kapısı (`critical`, içerik özetine bağlı, varsayılan `private`).
+- **F6** `engines/dev/`: korumalı yama (hepsi-ya-hiç, yedekli, kendi kaynağını varsayılan reddeder), korumalı git (main'e commit yok, push yok, hook yok), izinli komut çalıştırıcı, sınırlı hata ayıklama döngüsü.
+
+### Faz 1–6 için bilinen sınırlar
+- ffmpeg bu makinede kurulu değil: kesme/dikey/ses komutları yalnızca komut kurucu seviyesinde test edildi, gerçek render edilmedi.
+- YouTube OAuth/yükleme/analitik yalnızca sahte HTTP ile test edildi; gerçek hesap kullanılmadı. Kullanıcı kendi OAuth istemcisini oluşturmalı.
+- Premiere XML içe aktarma ve After Effects JSX/aerender gerçek Adobe uygulamalarıyla doğrulanmadı.
+- `dev_run` bir işletim sistemi kum havuzu değildir (izinli komut listesi + temizlenmiş ortam + zaman aşımı); bu yüzden `high` risk ve HUD onaylıdır.
+- Sürükle-bırak (tkinterdnd2 yok) yapılmadı; "Proje bağla" klasör seçici kullanılır.
+- Canlı Gemini sesi, mikrofon ve gerçek kullanıcı hesapları bu ortamda test edilmedi.
+
 ## Geri alma
 ```powershell
 git tag                              # v3.2-baseline, v3-phase0 ...

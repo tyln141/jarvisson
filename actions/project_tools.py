@@ -42,7 +42,7 @@ ALLOWED_SUFFIXES = {
 }
 MAX_FILES = 250
 MAX_FILE_BYTES = 200_000
-MAX_REPORT_CHARS = 60_000
+MAX_REPORT_CHARS = 150_000  # output-size bound only; the project grew past 60k and the report tail was cut
 MAX_FINDINGS = 300
 MAX_TEST_TIMEOUT_SECONDS = 120
 MAX_TEST_OUTPUT_CHARS = 12_000
