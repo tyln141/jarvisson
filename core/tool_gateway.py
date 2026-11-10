@@ -15,6 +15,7 @@ from typing import Any
 from .approvals import ApprovalBroker, ApprovalRequest
 from .audit import AuditLog
 from .policy import Decision, PolicyEngine
+from .results import is_failure
 from .task_manager import TaskManager
 from .tool_registry import ToolRegistry, ToolRegistryError
 
@@ -122,8 +123,7 @@ class ToolGateway:
             status = "failed"
             detail = str(error)
         else:
-            text = str(result or "").strip().lower()
-            status = "failed" if text.startswith(("hata:", "error:", "güvenlik:")) else "completed"
+            status = "failed" if is_failure(result) else "completed"
             detail = str(result) if status == "failed" else ""
             changed = self.task_manager.finish(task_id, status=status, error=detail)
         record = self.task_manager.get(task_id)

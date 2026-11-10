@@ -14,6 +14,9 @@ from .redaction import redact
 
 
 def default_audit_dir() -> Path:
+    override = os.environ.get("JARVIS_DATA_DIR")
+    if override:
+        return Path(override) / "audit"
     base = Path(os.environ.get("APPDATA") or (Path.home() / ".jarvis"))
     return base / "JARVIS" / "audit"
 

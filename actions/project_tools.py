@@ -17,9 +17,10 @@ from datetime import datetime
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import time
+
+from actions.proc import run_cancellable
 
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -409,20 +410,15 @@ def _run_controlled_tests(timeout_seconds: int | float | str | None = 60) -> Tes
     timeout = _clamp_timeout(timeout_seconds)
     started = time.monotonic()
     try:
-        completed = subprocess.run(
-            list(command),
-            cwd=str(BASE_DIR),
-            env=_test_environment(),
-            shell=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
+        completed = run_cancellable(
+            list(command), cwd=str(BASE_DIR), env=_test_environment(), timeout=timeout
         )
         duration = time.monotonic() - started
         combined = "\n".join(part for part in (completed.stdout, completed.stderr) if part)
+        if completed.cancelled:
+            return TestRun("CANCELLED", discovered, None, duration, _redact_text(combined), command)
+        if completed.timed_out:
+            return TestRun("TIMEOUT", discovered, None, duration, _redact_text(combined), command)
         status = "PASS" if completed.returncode == 0 else "FAIL"
         return TestRun(
             status,
@@ -432,14 +428,6 @@ def _run_controlled_tests(timeout_seconds: int | float | str | None = 60) -> Tes
             _redact_text(combined),
             command,
         )
-    except subprocess.TimeoutExpired as exc:
-        duration = time.monotonic() - started
-        output = "\n".join(
-            part.decode("utf-8", errors="replace") if isinstance(part, bytes) else str(part)
-            for part in (exc.stdout, exc.stderr)
-            if part
-        )
-        return TestRun("TIMEOUT", discovered, None, duration, _redact_text(output), command)
     except OSError as exc:
         duration = time.monotonic() - started
         return TestRun(
@@ -459,6 +447,7 @@ def _status_line(status: str) -> str:
         "TIMEOUT": "ZAMAN AŞIMI",
         "SKIPPED": "ATLANDI",
         "ERROR": "HATA",
+        "CANCELLED": "İPTAL EDİLDİ",
     }.get(status, status)
 
 

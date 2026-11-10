@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import os
 import shlex
-import subprocess
 from pathlib import Path
+
+from actions.proc import run_cancellable
 
 
 # Defense in depth: token-exact names that must never run (the allowlist is
@@ -135,23 +136,12 @@ def shell_run(command: str, timeout: int = 30) -> str:
         return f"Güvenlik: '{executable}' System32 içinde bulunamadı veya bu platformda desteklenmiyor."
 
     timeout_seconds = max(1, min(int(timeout), 120))
-    kwargs = {
-        "capture_output": True,
-        "text": True,
-        "timeout": timeout_seconds,
-        "encoding": "utf-8",
-        "errors": "replace",
-        "shell": False,
-        "stdin": subprocess.DEVNULL,
-    }
-    if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
-        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-
-    # capture_output sets stdout/stderr itself; stdin must not conflict.
     try:
-        result = subprocess.run([str(resolved), *tokens[1:]], **kwargs)
-        return _format_output(result.stdout, result.stderr)
-    except subprocess.TimeoutExpired:
-        return f"Komut zaman aşımına uğradı ({timeout_seconds}s)."
+        result = run_cancellable([str(resolved), *tokens[1:]], timeout=timeout_seconds)
     except (OSError, ValueError) as exc:
         return f"Hata: {type(exc).__name__}: {exc}"
+    if result.cancelled:
+        return "Komut iptal edildi."
+    if result.timed_out:
+        return f"Komut zaman aşımına uğradı ({timeout_seconds}s)."
+    return _format_output(result.stdout, result.stderr)

@@ -1,10 +1,10 @@
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from actions import shell
+from actions.proc import ProcResult
 
 
 class ShellHardeningTests(unittest.TestCase):
@@ -13,9 +13,9 @@ class ShellHardeningTests(unittest.TestCase):
             root = Path(directory)
             for name in names:
                 (root / f"{name}.exe").write_bytes(b"")
-            completed = SimpleNamespace(stdout="OK", stderr="", returncode=0)
+            completed = ProcResult(0, "OK", "")
             with patch.object(shell, "_system32_dir", return_value=root), \
-                    patch.object(shell.subprocess, "run", return_value=completed) as run:
+                    patch.object(shell, "run_cancellable", return_value=completed) as run:
                 result = shell.shell_run(command)
             return result, run, root
 
@@ -38,13 +38,12 @@ class ShellHardeningTests(unittest.TestCase):
         argv = run.call_args.args[0]
         self.assertEqual(Path(argv[0]), root / "ping.exe")
         self.assertEqual(argv[1:], ["127.0.0.1"])
-        self.assertIs(run.call_args.kwargs["shell"], False)
 
     def test_planted_cwd_binary_is_never_used(self):
         # Nothing named ping.exe in "System32" -> refuse, do not fall back to PATH/cwd.
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(shell, "_system32_dir", return_value=Path(directory)), \
-                    patch.object(shell.subprocess, "run") as run:
+                    patch.object(shell, "run_cancellable") as run:
                 result = shell.shell_run("ping 127.0.0.1")
         self.assertIn("System32", result)
         run.assert_not_called()

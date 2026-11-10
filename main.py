@@ -7,12 +7,20 @@ Windows ortamina uyarlanmis calisma akisi
 
 import asyncio
 import datetime
+import sys
 import threading
 import traceback
 import os
 import re
 from collections import deque
 from pathlib import Path
+
+# Emoji içeren print'ler UTF-8 olmayan stdout'ta (yönlendirme, pythonw) Live görevlerini düşürmesin.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 try:
     import pyaudiowpatch as pyaudio  # type: ignore[reportMissingModuleSource]
@@ -39,8 +47,16 @@ from actions.youtube_stats import get_youtube_channel_report
 from actions.project_tools import analyze_project, list_project_files, verify_project
 from wakeup_listener import WakeGestureDetector
 from core.agent_core import AgentCore
+from core import features
+from core import runtime as runtime_mod
+from core.cancel import run_with_cancel
+from core.dynamic_tools import discover as discover_tools, register_all as register_dynamic_tools
 from core.tool_gateway import ToolGatewayError
 from core.tool_registry import ToolRegistry
+from live.reconnect import Backoff, classify_error, delay_for
+import time
+import uuid
+from types import SimpleNamespace
 
 # ── Paths ───────────────────────────────────────────────────────────────────
 BASE_DIR        = Path(__file__).resolve().parent
@@ -540,6 +556,23 @@ TOOL_DECLARATIONS = [
 
 TOOL_REGISTRY = ToolRegistry.from_declarations(TOOL_DECLARATIONS)
 
+# Dinamik araçlar (tools/*.py): import hatası bir aracı atlatır, uygulamayı durdurmaz.
+_DYNAMIC = discover_tools("tools")
+for _module, _error in _DYNAMIC.errors.items():
+    print(f"[Tools] Yüklenemedi: {_module}: {_error}")
+DYNAMIC_TOOLS = register_dynamic_tools(TOOL_REGISTRY, _DYNAMIC.tools)
+ALL_DECLARATIONS = TOOL_DECLARATIONS + [tool.declaration for tool in _DYNAMIC.tools]
+
+
+class _CancelAwareLoop:
+    """Wraps run_in_executor so every tool thread sees its task's cancel event."""
+
+    def __init__(self, loop, event):
+        self._loop, self._event = loop, event
+
+    def run_in_executor(self, executor, fn, *args):
+        return self._loop.run_in_executor(executor, run_with_cancel, self._event, fn, *args)
+
 
 def get_api_key() -> str:
     return str(get_app_config_value("gemini_api_key", "") or "")
@@ -578,11 +611,33 @@ class JarvisLive:
         self._pending_text = deque()
         self._pending_text_lock = threading.Lock()
         self._wake_detector = WakeGestureDetector(on_wake=self.ui.wake_up)
+        self._resume_handle = None
+        self._advanced_live = features.is_enabled("live_resumption")
+        self._bg_calls: dict = {}
+        self._call_task_ids: dict = {}
+        self._audio_mode = str(get_app_config_value("audio_mode", "speaker") or "speaker").lower()
         self.agent_core     = AgentCore(
             TOOL_REGISTRY,
             self._shutdown_requested,
             approval_requester=self._request_approval_via_ui,
         )
+
+        self.runtime = runtime_mod.build_runtime(
+            TOOL_REGISTRY,
+            project_dir=BASE_DIR,
+            api_key_getter=get_api_key,
+            budget_limits=get_app_config_value("budget") or None,
+            models=get_app_config_value("models") or None,
+        )
+        self.runtime.tool_executor = self._run_tool_by_name
+        runtime_mod.set_runtime(self.runtime)
+        try:
+            self.runtime.skills.scan()
+            self.runtime.memory.migrate_from_json(BASE_DIR / "memory" / "memory.json")
+            self.runtime.memory.purge_expired()
+        except Exception as exc:
+            print(f"[Runtime] Başlangıç taraması başarısız: {type(exc).__name__}: {exc}")
+        self.runtime.bus.subscribe("job.finished", self._on_job_finished)
 
         self.ui.on_text_command  = self._on_text_command
         self.ui.on_pause_toggle  = self._on_pause_toggle
@@ -611,9 +666,14 @@ class JarvisLive:
     def _on_stop_command(self):
         """Stop the current response without killing the application."""
         self.agent_core.cancel_running_tools("Emergency Stop")
+        try:
+            self.runtime.jobs.cancel_all("Emergency Stop")
+        except Exception as exc:
+            self.ui.write_debug(f"jobs.cancel_all: {exc}", level="WARN")
         self._stop_requested.set()
         loop = self._loop
         if loop and loop.is_running():
+            loop.call_soon_threadsafe(self._cancel_background_calls)
             asyncio.run_coroutine_threadsafe(self._interrupt_audio(), loop)
             loop.call_soon_threadsafe(self._request_session_restart)
         self.ui.write_log("SYS: Emergency Stop — aktif ses ve görev akışı kesildi.")
@@ -631,6 +691,69 @@ class JarvisLive:
 
     def _on_effects_state_change(self, enabled: bool):
         pass
+
+    # ── Arka plan görevleri / bloke etmeyen araç çağrıları ───────────────────
+    def _cancel_background_calls(self):
+        for task in list(self._bg_calls.values()):
+            task.cancel()
+
+    async def _run_tool_by_name(self, name: str, args: dict) -> str:
+        """Used by background jobs: same gateway, policy and audit as a Live call."""
+        fc = SimpleNamespace(id=f"job-{uuid.uuid4().hex[:8]}", name=name, args=dict(args or {}))
+        response = await self._execute_tool(fc)
+        return str(response.response.get("result", ""))
+
+    def _on_job_finished(self, topic: str, payload: dict):
+        """Called from a job thread. Only status + the user's own goal text are
+        announced (never raw tool output, which could carry injected text)."""
+        status = {"completed": "tamamlandı", "failed": "başarısız oldu", "cancelled": "iptal edildi"}.get(
+            payload.get("status"), payload.get("status", ""))
+        job = self.runtime.store.get(payload.get("job_id", "")) or {}
+        goal = str(job.get("goal", ""))[:80]
+        self.ui.write_log(f"SYS: Görev {status}: {goal}")
+        if payload.get("status") == "cancelled":
+            return
+        notice = f"[SİSTEM BİLDİRİMİ] Arka plan görevi '{goal}' {status}. Kullanıcıya tek cümleyle bildir."
+        loop = self._loop
+        if loop and loop.is_running() and self.session and not self._stop_requested.is_set():
+            future = asyncio.run_coroutine_threadsafe(
+                self.session.send_client_content(turns={"parts": [{"text": notice}]}, turn_complete=True), loop)
+            future.add_done_callback(self._text_send_finished)
+        else:
+            with self._pending_text_lock:
+                self._pending_text.append(notice)
+
+    def _spawn_tool_call(self, fc):
+        task = asyncio.create_task(self._tool_call_worker(fc))
+        self._bg_calls[fc.id] = task
+        task.add_done_callback(lambda _t, call_id=fc.id: self._bg_calls.pop(call_id, None))
+
+    async def _tool_call_worker(self, fc):
+        try:
+            response = await self._execute_tool(fc)
+            if self.session is None:
+                return
+            await self.session.send_tool_response(function_responses=[response])
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.ui.write_log(
+                f"ERR: Gemini Live tool yanıtı gönderilemedi — {type(exc).__name__}."
+            )
+            self.ui.write_debug(f"send_tool_response: {exc}", level="ERROR")
+            self._request_session_restart()
+        finally:
+            self._call_task_ids.pop(fc.id, None)
+
+    def _cancel_tool_calls(self, call_ids):
+        """Server-side tool_call_cancellation (user interrupted)."""
+        for call_id in call_ids or []:
+            task_id = self._call_task_ids.get(call_id)
+            if task_id:
+                self.agent_core.task_manager.cancel(task_id, "Sunucu çağrıyı iptal etti")
+            task = self._bg_calls.get(call_id)
+            if task:
+                task.cancel()
 
     async def _request_approval_via_ui(self, request) -> bool:
         """Ask the user on the HUD. Resolves False on cancel/timeout/close."""
@@ -807,14 +930,37 @@ class JarvisLive:
         parts = [time_ctx]
         if mem_str:
             parts.append(mem_str + "\n\n")
+        try:
+            scope = self.runtime.active_scope()
+            if scope != "global":
+                project_ctx = "\n".join(
+                    f"  {i['key']}: {i['value']}" + ("" if i["trust"] == "trusted" else " (doğrulanmamış)")
+                    for i in self.runtime.memory.list(scope, 8))
+                if project_ctx:
+                    parts.append(f"[AKTİF PROJE: {scope}]\n{project_ctx}\n\n")
+            skills_text = self.runtime.skills.index_text()
+            if skills_text:
+                parts.append(skills_text + "\n\n")
+        except Exception as exc:
+            print(f"[Runtime] Bağlam eklenemedi: {type(exc).__name__}: {exc}")
         parts.append(sys_p)
+
+        kwargs = {}
+        if self._advanced_live:
+            kwargs["session_resumption"] = types.SessionResumptionConfig(handle=self._resume_handle)
+            kwargs["context_window_compression"] = types.ContextWindowCompressionConfig(
+                sliding_window=types.SlidingWindow())
+        if self._audio_mode == "headset":
+            # Kulaklıkta mikrofon konuşma sırasında da açık; kullanıcı konuşunca sunucu yanıtı keser.
+            kwargs["realtime_input_config"] = types.RealtimeInputConfig(
+                activity_handling=types.ActivityHandling.START_OF_ACTIVITY_INTERRUPTS)
 
         return types.LiveConnectConfig(
             response_modalities=["AUDIO"],
             output_audio_transcription={},
             input_audio_transcription={},
             system_instruction="\n".join(parts),
-            tools=[{"function_declarations": TOOL_DECLARATIONS}],
+            tools=[{"function_declarations": ALL_DECLARATIONS}],
             speech_config=types.SpeechConfig(
                 voice_config=types.VoiceConfig(
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(
@@ -822,6 +968,7 @@ class JarvisLive:
                     )
                 )
             ),
+            **kwargs,
         )
 
     async def _execute_tool(self, fc) -> types.FunctionResponse:
@@ -832,6 +979,7 @@ class JarvisLive:
         try:
             admission = await self.agent_core.admit_tool(name, args)
             task_id = admission.task_id
+            self._call_task_ids[fc.id] = task_id
             args = admission.args  # normalized: undeclared keys dropped, "true"/"5" coerced
         except ToolGatewayError as exc:
             result = f"Güvenlik: {exc}"
@@ -843,7 +991,8 @@ class JarvisLive:
             )
         self.ui.set_state("THINKING")
 
-        loop   = asyncio.get_event_loop()
+        loop   = _CancelAwareLoop(
+            asyncio.get_event_loop(), self.agent_core.task_manager.cancel_event(task_id))
         result = "Tamam."
         had_exception = False
 
@@ -1043,6 +1192,16 @@ class JarvisLive:
                 )
                 result = r or "Proje doğrulaması rapor üretmeden sona erdi."
 
+            elif name in DYNAMIC_TOOLS:
+                tool = DYNAMIC_TOOLS[name]
+                try:
+                    r = await asyncio.wait_for(
+                        loop.run_in_executor(None, lambda: tool.handler(args)), tool.timeout_s)
+                    result = r or "Tamam."
+                except asyncio.TimeoutError:
+                    self.agent_core.task_manager.cancel(task_id, "Zaman aşımı")  # kills child processes
+                    result = f"Hata: {name} zaman aşımına uğradı ({int(tool.timeout_s)}s)."
+
             else:
                 result = f"Bilinmeyen araç: {name}"
 
@@ -1104,7 +1263,7 @@ class JarvisLive:
                 with self._speaking_lock:
                     jarvis_speaking = self._is_speaking
                 if (
-                    not jarvis_speaking
+                    (not jarvis_speaking or self._audio_mode == "headset")
                     and not self.ui.muted
                     and not self._paused
                     and not self._stop_requested.is_set()
@@ -1126,6 +1285,17 @@ class JarvisLive:
         try:
             while True:
                 async for response in self.session.receive():
+                    update = getattr(response, "session_resumption_update", None)
+                    if update is not None and getattr(update, "resumable", False) and update.new_handle:
+                        self._resume_handle = update.new_handle
+                    if getattr(response, "go_away", None) is not None:
+                        # Sunucu oturumu kapatacak: handle ile önceden yeniden bağlan.
+                        self.ui.write_debug("Gemini Live go_away — oturum yenileniyor.", level="WARN")
+                        self._request_session_restart()
+                    cancellation = getattr(response, "tool_call_cancellation", None)
+                    if cancellation is not None:
+                        self._cancel_tool_calls(list(cancellation.ids or []))
+
                     tool_calls = []
                     if response.tool_call:
                         tool_calls = list(response.tool_call.function_calls or [])
@@ -1140,6 +1310,15 @@ class JarvisLive:
 
                     if response.server_content:
                         sc = response.server_content
+
+                        if getattr(sc, "interrupted", False):
+                            # Kullanıcı araya girdi: sıradaki ses parçalarını at, dinlemeye dön.
+                            while not self.audio_in_queue.empty():
+                                try:
+                                    self.audio_in_queue.get_nowait()
+                                except Exception:
+                                    break
+                            self.set_speaking(False)
 
                         if sc.output_transcription and sc.output_transcription.text:
                             self.set_speaking(True)
@@ -1204,7 +1383,12 @@ class JarvisLive:
                             turn_had_audio = False
                             turn_had_tool_call = False
 
-                    if tool_calls:
+                    if tool_calls and features.is_enabled("async_tools"):
+                        # Araçlar arka planda çalışır; alım/ses döngüsü bloke olmaz.
+                        for fc in tool_calls:
+                            print(f"[JARVIS] 📞 {fc.name}")
+                            self._spawn_tool_call(fc)
+                    elif tool_calls:
                         fn_responses = []
                         for fc in tool_calls:
                             print(f"[JARVIS] 📞 {fc.name}")
@@ -1259,8 +1443,10 @@ class JarvisLive:
             http_options={"api_version": "v1alpha"}
         )
         self._loop = asyncio.get_event_loop()
+        self.runtime.loop = self._loop
         self._shutdown_async = asyncio.Event()
         self._restart_async = asyncio.Event()
+        backoff = Backoff()
 
         try:
             while not self._shutdown_requested.is_set():
@@ -1283,6 +1469,7 @@ class JarvisLive:
                         self.out_queue      = asyncio.Queue(maxsize=10)
 
                         print("[JARVIS] ✅ Bağlandı.")
+                        backoff.reset()
                         self.ui.set_state("LISTENING")
                         self.ui.write_log("SYS: JARVIS hazır. Dinliyorum...")
 
@@ -1300,6 +1487,7 @@ class JarvisLive:
                             await asyncio.sleep(0.05)
                         for task in session_tasks:
                             task.cancel()
+                        self._cancel_background_calls()
 
                     if self._shutdown_requested.is_set():
                         break
@@ -1319,13 +1507,31 @@ class JarvisLive:
                     print(f"[JARVIS] ⚠️ {e}")
                     traceback.print_exc()
                     self.set_speaking(False)
-                    self.ui.write_log(
-                        "ERR: JARVIS baglantisi kesildi veya internete ulasilamiyor — "
-                        f"{type(e).__name__}"
-                    )
+                    self._cancel_background_calls()
+                    kind = classify_error(e)
+                    if kind == "unsupported" and self._advanced_live:
+                        # Sunucu oturum devam/sıkıştırma ayarını reddetti: eski davranışa dön.
+                        self._advanced_live = False
+                        self._resume_handle = None
+                        self.ui.write_log("SYS: Gelişmiş oturum ayarları reddedildi; standart moda geçildi.")
+                        continue
+                    if kind == "auth":
+                        self.ui.write_log("ERR: Gemini API anahtarı geçersiz veya yetkisiz. Ayarlardan düzeltin.")
+                        self.ui.set_state("ERROR")
+                        current = get_api_key()
+                        while not self._shutdown_requested.is_set() and get_api_key() == current:
+                            await asyncio.sleep(2)
+                        client = genai.Client(api_key=get_api_key(), http_options={"api_version": "v1alpha"})
+                        self._resume_handle = None
+                        backoff.reset()
+                        continue
+                    self._resume_handle = self._resume_handle if kind in ("network", "unknown") else None
+                    delay = delay_for(kind, backoff)
+                    label = {"quota": "kota/hız sınırı", "network": "ağ"}.get(kind, type(e).__name__)
+                    self.ui.write_log(f"ERR: JARVIS bağlantısı kesildi ({label}); {delay:.0f} sn sonra yeniden denenecek.")
                     self.ui.set_state("ERROR")
-                    print("[JARVIS] 🔄 3 saniyede yeniden bağlanıyor...")
-                    await asyncio.sleep(3)
+                    print(f"[JARVIS] 🔄 {delay:.0f} saniyede yeniden bağlanıyor...")
+                    await asyncio.sleep(delay)
         finally:
             self.set_speaking(False)
             self.session = None
@@ -1334,6 +1540,12 @@ class JarvisLive:
             self._shutdown_async = None
             self._restart_async = None
             self._loop = None
+            self.runtime.loop = None
+            try:
+                self.runtime.close()
+                runtime_mod.set_runtime(None)
+            except Exception:
+                pass
             try:
                 pya.terminate()
             except Exception:

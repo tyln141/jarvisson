@@ -44,6 +44,11 @@ ARAÇLAR:
 - list_project_files: Gizli dosyaları dışarıda bırakarak incelenebilir proje dosyalarını listeler
 - analyze_project: Python kaynaklarını satır konumlu statik bulgularla analiz eder ve rapor üretir
 - verify_project: Kontrollü test keşfi/çalıştırması ve statik sözdizimi doğrulaması yapar
+- delegate_task: Çok adımlı/uzun işi arka plan görevine çevirir (basit tek araçlık işte kullanma); sonra konuşmaya devam et
+- list_tasks / task_status / cancel_task / resume_task: Arka plan görevlerini listeler, sorgular, iptal eder, devam ettirir
+- use_skill: Onaylı skill yönergesini yükler
+- set_active_project / project_memory_save / project_memory_search: Proje bazlı hafıza (global hafızadan ayrı)
+- budget_status: API token bütçesi
 
 ÖRNEK KONUŞMALAR:
 - "Spotify'ı aç" → open_app("Spotify")
