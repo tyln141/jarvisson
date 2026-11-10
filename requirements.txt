@@ -1,0 +1,9 @@
+# JARVIS Windows — Gerekli paketler
+google-genai
+SpeechRecognition
+PyAudioWPatch==0.2.12.9
+psutil
+Pillow
+requests
+pyperclip
+mss
