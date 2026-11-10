@@ -1397,6 +1397,7 @@ class JarvisUI:
                 return
             state["done"] = True
             dialogs.pop(request_id, None)
+            self.__dict__.get("approval_meta", {}).pop(request_id, None)
             try:
                 top.destroy()
             except tk.TclError:
@@ -1434,6 +1435,7 @@ class JarvisUI:
         top.focus_force()
         deny_btn.focus_set()  # Enter/Space never approves by default
         dialogs[request_id] = finish
+        self.__dict__.setdefault("approval_meta", {})[request_id] = (title, detail)
 
     def _dismiss_approval_now(self, request_id):
         finish = self.__dict__.get("_approval_dialogs", {}).get(request_id)
@@ -1481,6 +1483,11 @@ class JarvisUI:
         self._dispatch_ui(self._write_log_now, text)
 
     def _write_log_now(self, text: str):
+        for listener in list(self.__dict__.get("log_listeners", [])):
+            try:
+                listener(text)
+            except Exception:
+                pass
         self.typing_queue.append(text)
         tl = text.lower()
         if tl.startswith("siz:") or tl.startswith("you:"):

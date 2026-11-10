@@ -1556,6 +1556,33 @@ class JarvisLive:
                 pass
 
 
+def _open_control_center(ui: JarvisUI, jarvis) -> None:
+    """Create the Control Center on the Tk thread and bind it to the Agent Core."""
+    try:
+        from engines.system.monitors import list_monitors
+        from hud.control_center import ControlCenter
+        from hud.viewmodel import HudViewModel
+        from tools import system_tools
+
+        workspace = system_tools.workspace()
+        vm = HudViewModel(jarvis.runtime, ui, workspace)
+
+        def connect(folder: str) -> str:
+            try:
+                return f"SYS: Proje bağlandı: {workspace.add_root(folder)}"
+            except Exception as exc:
+                return f"SYS: Proje bağlanamadı: {exc}"
+
+        center = ControlCenter(
+            ui.root, vm, on_command=ui.on_text_command, on_stop=ui.on_stop_command,
+            on_mute=ui._toggle_mute, on_pause=ui._toggle_pause, on_connect_project=connect,
+            monitors_provider=list_monitors)
+        ui.__dict__.setdefault("log_listeners", []).append(center.add_chat)
+        ui.control_center = center
+    except Exception as exc:
+        print(f"[HUD] Kontrol Merkezi açılamadı: {type(exc).__name__}: {exc}")
+
+
 def main():
     if os.environ.get("TERM_PROGRAM") == "vscode":
         print("[JARVIS] VS Code icinden baslatildi.")
@@ -1575,6 +1602,8 @@ def main():
             return
         jarvis = JarvisLive(ui)
         jarvis_holder["instance"] = jarvis
+        if features.is_enabled("control_center"):
+            ui._dispatch_ui(_open_control_center, ui, jarvis)
         try:
             asyncio.run(jarvis.run())
         except KeyboardInterrupt:

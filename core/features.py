@@ -14,7 +14,8 @@ DEFAULTS: dict[str, bool] = {
     "policy_enforce": True,
     "audit_log": True,
     "live_resumption": True,   # session resumption + context compression (auto-disabled if the server rejects them)
-    "async_tools": True,       # tool calls run in the background; set 0 for the old sequential behaviour
+    "control_center": True,     # companion HUD window (left/right panels, workspace, bottom bar)
+    "async_tools": True,      # tool calls run in the background; set 0 for the old sequential behaviour
 }
 
 _FALSE = {"0", "false", "off", "no", "hayir", "hayır"}

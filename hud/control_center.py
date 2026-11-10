@@ -1,0 +1,290 @@
+"""JARVIS Control Center — Tk window with left / right panels, orb+wave, workspace
+(monitor preview), bottom control bar and system-status strip.
+
+Rendering only: all data comes from ``HudViewModel``. The window refreshes by
+polling every second on the Tk thread, so no worker thread ever touches Tk.
+Monitor previews are OFF by default (privacy) and only captured while enabled.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from .viewmodel import HudViewModel
+
+BG, PANEL, EDGE = "#050b16", "#0a1424", "#12304a"
+CYAN, CYAN_DIM, TEXT, MUTED = "#22d3ee", "#0e7490", "#d6f3fb", "#6b8799"
+GREEN, AMBER, RED = "#34d399", "#fbbf24", "#f87171"
+STATE_COLOR = {"LISTENING": CYAN, "SPEAKING": GREEN, "THINKING": AMBER, "ERROR": RED, "PAUSED": MUTED}
+REFRESH_MS = 1000
+
+
+def pick_monitor_geometry(monitors, width: int = 1280, height: int = 780, prefer_secondary: bool = True) -> str:
+    """Tk geometry string placing the window on the secondary monitor when one exists."""
+    if not monitors:
+        return f"{width}x{height}+60+60"
+    target = next((m for m in monitors if not m.primary), monitors[0]) if prefer_secondary else monitors[0]
+    width, height = min(width, target.work_width), min(height, target.work_height)
+    x = target.work_left + (target.work_width - width) // 2
+    y = target.work_top + (target.work_height - height) // 2
+    return f"{width}x{height}+{x}+{y}"
+
+
+class ControlCenter:
+    def __init__(self, root: tk.Misc, vm: HudViewModel, *, on_command=None, on_stop=None, on_mute=None,
+                 on_pause=None, on_connect_project=None, monitors_provider=None) -> None:
+        self.vm = vm
+        self.on_command, self.on_stop, self.on_mute, self.on_pause = on_command, on_stop, on_mute, on_pause
+        self.on_connect_project = on_connect_project
+        self.monitors_provider = monitors_provider or (lambda: [])
+        self.win = tk.Toplevel(root)
+        self.win.title("JARVIS — Kontrol Merkezi")
+        self.win.configure(bg=BG)
+        self.win.geometry(pick_monitor_geometry(self.monitors_provider()))
+        self.win.minsize(980, 620)
+        self._phase = 0.0
+        self._after = None
+        self._preview_on = tk.BooleanVar(value=False)
+        self._monitor_choice = tk.StringVar(value="1")
+        self._preview_img = None
+        self._build()
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        self._tick()
+        self._animate()
+
+    # ── layout ──────────────────────────────────────────────────────────────
+    def _frame(self, parent, title: str) -> tk.Frame:
+        outer = tk.Frame(parent, bg=PANEL, highlightbackground=EDGE, highlightthickness=1)
+        tk.Label(outer, text=title.upper(), bg=PANEL, fg=CYAN, font=("Segoe UI Semibold", 9), anchor="w") \
+            .pack(fill="x", padx=10, pady=(8, 2))
+        return outer
+
+    def _listbox(self, parent, height=6) -> tk.Listbox:
+        box = tk.Listbox(parent, bg=PANEL, fg=TEXT, selectbackground=CYAN_DIM, relief="flat", height=height,
+                         highlightthickness=0, font=("Segoe UI", 9), activestyle="none")
+        box.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        return box
+
+    def _build(self) -> None:
+        win = self.win
+        win.columnconfigure(1, weight=1)
+        win.rowconfigure(1, weight=1)
+        style = ttk.Style(win)
+        style.theme_use("clam")
+        style.configure("Horizontal.TProgressbar", troughcolor=BG, background=CYAN, bordercolor=EDGE,
+                        lightcolor=CYAN, darkcolor=CYAN)
+        style.configure("TCombobox", fieldbackground=BG, background=EDGE, foreground=TEXT)
+        # status strip (top)
+        self.status = tk.Label(win, text="", bg=BG, fg=MUTED, font=("Consolas", 9), anchor="w")
+        self.status.grid(row=0, column=0, columnspan=3, sticky="ew", padx=12, pady=(8, 0))
+        # left panel
+        left = tk.Frame(win, bg=BG)
+        left.grid(row=1, column=0, sticky="ns", padx=(10, 5), pady=8)
+        self.chat_box = self._lbl_list(left, "Sohbet geçmişi", 9, width=34)
+        self.prev_box = self._lbl_list(left, "Önceki görevler", 5, width=34)
+        self.proj_box = self._lbl_list(left, "Projeler ve proje hafızası", 6, width=34)
+        sk = self._frame(left, "Skill / araçlar")
+        self.skill_box = self._listbox(sk, 4)
+        row = tk.Frame(sk, bg=PANEL)
+        row.pack(fill="x", padx=8, pady=(0, 8))
+        for text, cmd in (("Onayla", self._approve_skill), ("Engelle", self._block_skill)):
+            tk.Button(row, text=text, command=cmd, bg=EDGE, fg=TEXT, relief="flat").pack(side="left", padx=(0, 6))
+        sk.pack(fill="x", pady=3)
+        # center: orb + workspace
+        center = tk.Frame(win, bg=BG)
+        center.grid(row=1, column=1, sticky="nsew", padx=5, pady=8)
+        center.rowconfigure(1, weight=1)
+        center.columnconfigure(0, weight=1)
+        self.orb = tk.Canvas(center, bg=BG, height=210, highlightthickness=0)
+        self.orb.grid(row=0, column=0, sticky="ew")
+        ws = self._frame(center, "Çalışma alanı — monitör / pencere")
+        ws.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
+        ctl = tk.Frame(ws, bg=PANEL)
+        ctl.pack(fill="x", padx=8)
+        tk.Label(ctl, text="Monitör:", bg=PANEL, fg=MUTED).pack(side="left")
+        self.monitor_menu = ttk.Combobox(ctl, textvariable=self._monitor_choice, width=4, state="readonly", values=["1"])
+        self.monitor_menu.pack(side="left", padx=6)
+        tk.Checkbutton(ctl, text="Canlı önizleme (varsayılan kapalı)", variable=self._preview_on, bg=PANEL, fg=TEXT,
+                       selectcolor=BG, activebackground=PANEL).pack(side="left", padx=8)
+        self.preview = tk.Label(ws, bg=BG, fg=MUTED, text="Önizleme kapalı. Etkinleştirirseniz seçili monitörün küçük "
+                                "bir görüntüsü yalnızca bu pencerede gösterilir; kaydedilmez, gönderilmez.")
+        self.preview.pack(fill="both", expand=True, padx=8, pady=8)
+        # right panel
+        right = tk.Frame(win, bg=BG)
+        right.grid(row=1, column=2, sticky="ns", padx=(5, 10), pady=8)
+        act = self._frame(right, "Aktif görevler")
+        self.task_box = self._listbox(act, 7)
+        self.progress = ttk.Progressbar(act, maximum=100)
+        self.progress.pack(fill="x", padx=8)
+        self.step_label = tk.Label(act, text="", bg=PANEL, fg=MUTED, justify="left", wraplength=300, anchor="w")
+        self.step_label.pack(fill="x", padx=8, pady=4)
+        tk.Button(act, text="Seçili görevi iptal et", command=self._cancel_selected, bg=EDGE, fg=TEXT,
+                  relief="flat").pack(fill="x", padx=8, pady=(0, 8))
+        act.pack(fill="x", pady=3)
+        self.task_box.bind("<<ListboxSelect>>", lambda _e: self._show_steps())
+        self.appr_box = self._lbl_list(right, "Onay bekleyenler", 4, width=40)
+        # bottom control bar
+        bar = tk.Frame(win, bg=PANEL, highlightbackground=EDGE, highlightthickness=1)
+        bar.grid(row=2, column=0, columnspan=3, sticky="ew", padx=10, pady=(0, 10))
+        self.entry = tk.Entry(bar, bg=BG, fg=TEXT, insertbackground=CYAN, relief="flat", font=("Segoe UI", 11))
+        self.entry.pack(side="left", fill="x", expand=True, padx=10, pady=10)
+        self.entry.bind("<Return>", self._submit)
+        for text, cmd, colour in (("Mikrofon", self.on_mute, CYAN), ("Duraklat", self.on_pause, CYAN),
+                                  ("Proje bağla", self._connect_project, CYAN), ("ACİL DURDUR", self.on_stop, RED)):
+            tk.Button(bar, text=text, command=cmd or (lambda: None), bg=EDGE, fg=colour, relief="flat",
+                      font=("Segoe UI Semibold", 9)).pack(side="left", padx=4, pady=10)
+
+    def _lbl_list(self, parent, title, height, width=30) -> tk.Listbox:
+        frame = self._frame(parent, title)
+        frame.pack(fill="x", pady=3)
+        box = self._listbox(frame, height)
+        box.config(width=width)
+        return box
+
+    # ── actions ─────────────────────────────────────────────────────────────
+    def _submit(self, _event=None) -> None:
+        text = self.entry.get().strip()
+        if text and self.on_command:
+            self.entry.delete(0, "end")
+            self.on_command(text)
+
+    def _selected_task_id(self) -> str | None:
+        sel = self.task_box.curselection()
+        tasks = getattr(self, "_active", [])
+        return tasks[sel[0]]["id"] if sel and sel[0] < len(tasks) else None
+
+    def _cancel_selected(self) -> None:
+        job_id = self._selected_task_id()
+        if job_id:
+            self.vm.cancel(job_id)
+            self._refresh()
+
+    def _show_steps(self) -> None:
+        job_id = self._selected_task_id()
+        if not job_id:
+            return
+        task = next(t for t in self._active if t["id"] == job_id)
+        self.progress["value"] = task["progress"] * 100
+        steps = self.vm.steps(job_id)
+        self.step_label.config(text=(task["message"] or "") + ("\nAdımlar: " + " → ".join(steps) if steps else ""))
+
+    def _selected_skill(self) -> str | None:
+        sel = self.skill_box.curselection()
+        skills = getattr(self, "_skills", [])
+        return skills[sel[0]]["name"] if sel and sel[0] < len(skills) else None
+
+    def _approve_skill(self) -> None:
+        name = self._selected_skill()
+        if name and messagebox.askyesno("Skill onayı", f"'{name}' skill'i onaylansın mı?\n"
+                                           "İçeriği (SKILL.md) yalnızca yönerge olarak kullanılır; kod çalıştırmaz.",
+                                           default="no", parent=self.win):
+            self.vm.approve_skill(name)
+            self._refresh()
+
+    def _block_skill(self) -> None:
+        name = self._selected_skill()
+        if name:
+            self.vm.block_skill(name)
+            self._refresh()
+
+    def _connect_project(self) -> None:
+        folder = filedialog.askdirectory(parent=self.win, title="Proje klasörünü seç")
+        if folder and self.on_connect_project:
+            self.add_chat(self.on_connect_project(folder))
+
+    def add_chat(self, text: str) -> None:
+        self.vm.add_chat(text)
+
+    # ── refresh ─────────────────────────────────────────────────────────────
+    def _refresh(self) -> None:
+        vm = self.vm
+        self._fill(self.chat_box, list(vm.chat)[-30:], see_end=True)
+        self._active = vm.active_tasks()
+        self._fill(self.task_box, [f"{t['goal'][:34]} — {t['status_tr']} %{int(t['progress'] * 100)}" for t in self._active])
+        self._fill(self.prev_box, [f"{t['status_tr']:<10} {t['goal'][:30]}" for t in vm.previous_tasks()])
+        proj = vm.projects()
+        self._fill(self.proj_box, [f"Aktif proje: {proj['active']}"] + [f"📁 {w}" for w in proj["workspaces"]]
+                   + vm.project_memory())
+        self._skills = vm.skills()
+        self._fill(self.skill_box, [f"{s['name']} [{s['state']}]" + (" ⚠" if s["warnings"] else "") for s in self._skills])
+        self._fill(self.appr_box, [f"⏳ {title}" for title, _d in vm.pending_approvals()] or ["(bekleyen onay yok)"])
+        s = vm.status()
+        mons = self.monitors_provider()
+        self.monitor_menu.config(values=[str(m.index) for m in mons] or ["1"])
+        self.status.config(
+            text=f"Durum: {s['state']}  |  Aktif görev: {s['active']}  |  Onay: {s['approvals']}  |  "
+                 f"Token bütçesi: %{int(s['budget_ratio'] * 100)} ({s['budget_level']})  |  Monitör: {len(mons)}  |  {s['time']}",
+            fg={"warn": AMBER, "stop": RED}.get(s["budget_level"], MUTED))
+        self._update_preview()
+
+    @staticmethod
+    def _fill(box: tk.Listbox, rows: list[str], see_end: bool = False) -> None:
+        current = list(box.get(0, "end"))
+        if current == rows:
+            return
+        box.delete(0, "end")
+        for row in rows:
+            box.insert("end", row)
+        if see_end:
+            box.see("end")
+
+    def _update_preview(self) -> None:
+        if not self._preview_on.get():
+            if self._preview_img is not None:
+                self._preview_img = None
+                self.preview.config(image="", text="Önizleme kapalı.")
+            return
+        try:
+            import mss
+            from PIL import Image, ImageTk
+            mons = {m.index: m for m in self.monitors_provider()}
+            mon = mons.get(int(self._monitor_choice.get() or 1))
+            if mon is None:
+                return
+            with mss.mss() as sct:
+                shot = sct.grab({"left": mon.left, "top": mon.top, "width": mon.width, "height": mon.height})
+            image = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+            image.thumbnail((max(200, self.preview.winfo_width() - 16), max(120, self.preview.winfo_height() - 16)))
+            self._preview_img = ImageTk.PhotoImage(image)
+            self.preview.config(image=self._preview_img, text="")
+        except Exception as exc:
+            self.preview.config(image="", text=f"Önizleme alınamadı: {exc}")
+            self._preview_on.set(False)
+
+    def _tick(self) -> None:
+        try:
+            self._refresh()
+        except Exception as exc:  # the HUD must never crash the assistant
+            self.status.config(text=f"HUD yenileme hatası: {type(exc).__name__}: {exc}", fg=RED)
+        self._after = self.win.after(REFRESH_MS, self._tick)
+
+    # ── orb + voice wave ────────────────────────────────────────────────────
+    def _animate(self) -> None:
+        c = self.orb
+        c.delete("all")
+        w, h = max(200, c.winfo_width()), max(120, c.winfo_height())
+        state = str(self.vm.status()["state"])
+        colour = STATE_COLOR.get(state, CYAN_DIM)
+        self._phase += 0.18
+        cx, cy = w / 2, h / 2 - 8
+        active = state in ("SPEAKING", "LISTENING", "THINKING")
+        base = 46 + (5 * math.sin(self._phase) if active else 0)
+        for i, r in enumerate((base + 26, base + 12, base)):
+            c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=colour if i else colour, width=1 + (i == 2) * 2)
+        amp = {"SPEAKING": 16, "LISTENING": 7, "THINKING": 4}.get(state, 1)
+        points = []
+        for x in range(0, int(w), 6):
+            y = cy + amp * math.sin(x / 14 + self._phase * 2) * math.sin(x / w * math.pi)
+            points += [x, y]
+        if len(points) >= 4:
+            c.create_line(*points, fill=colour, width=2, smooth=True)
+        c.create_text(cx, h - 14, text=state, fill=colour, font=("Segoe UI Semibold", 10))
+        self.win.after(60, self._animate)
+
+    def close(self) -> None:
+        if self._after:
+            self.win.after_cancel(self._after)
+        self.win.destroy()
