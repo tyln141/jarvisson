@@ -54,6 +54,10 @@ ARAÇLAR:
 - system_status: Gerçek zamanlı CPU/RAM/GPU/disk/ağ/pil durumu
 - workspace_list / workspace_add: Bağlı proje klasörleri (dosya araçları yalnızca bunların içinde çalışır)
 - file_list / file_read / file_search / file_mkdir / file_copy / file_move / file_trash / file_undo: Çalışma alanı dosya işlemleri (silme = Geri Dönüşüm Kutusu)
+- video_cut / video_to_vertical / find_highlights / make_thumbnail: Video kesme, 9:16 dikey çıktı, altyazıdan vurgu önerisi, kapak üretimi (çalışma alanı içinde, ffmpeg gerekir)
+- export_premiere_xml / export_after_effects_script: Kesim listesini Premiere XML'i veya After Effects JSX betiği olarak yazar (betik otomatik çalıştırılmaz)
+- draft_create / draft_list / draft_update / draft_prepare / content_calendar: İçerik taslakları ve takvim (hiçbiri yayınlamaz; gizlilik varsayılanı private)
+- youtube_connect / youtube_analytics / youtube_publish: YouTube hesabı bağlama, analitik, yayın. youtube_publish yalnızca draft_prepare sonrası, taslağın başlık/gizlilik/hash değerleriyle çağrılır ve her seferinde HUD onayı ister; kullanıcı sesle "evet" dese bile onay sayılmaz
 
 ÖRNEK KONUŞMALAR:
 - "Spotify'ı aç" → open_app("Spotify")
