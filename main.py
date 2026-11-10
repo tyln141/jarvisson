@@ -124,7 +124,7 @@ TOOL_DECLARATIONS = [
     {
         "name": "get_weather",
         "description": (
-            "Anlik hava durumunu ozetler. Varsayilan konum Istanbul'dur. "
+            "Anlik hava durumunu ozetler. Konum verilmezse kullanicinin kayitli konumu kullanilir (varsayilan Ankara). "
             "Kullanici hava durumunu, sicakligi veya yagmur durumunu sordugunda kullan."
         ),
         "parameters": {
@@ -132,7 +132,7 @@ TOOL_DECLARATIONS = [
             "properties": {
                 "location": {
                     "type": "STRING",
-                    "description": "Sehir veya konum. Bos birakilirsa Istanbul kullanilir."
+                    "description": "Sehir veya konum. Bos birakilirsa kayitli konum (varsayilan Ankara) kullanilir."
                 }
             }
         }
@@ -924,8 +924,12 @@ class JarvisLive:
         memory  = load_memory()
         mem_str = format_memory_for_prompt(memory)
         sys_p   = load_system_prompt()
-        now     = datetime.datetime.now()
-        time_ctx = f"[ŞU ANKİ ZAMAN]\n{now.strftime('%A, %d %B %Y — %H:%M')}\n\n"
+        try:
+            from engines.local import clock, profile as location_profile
+            time_ctx = clock.time_context(location_profile.load_profile())
+        except Exception:
+            now = datetime.datetime.now()
+            time_ctx = f"[ŞU ANKİ ZAMAN]\n{now.strftime('%A, %d %B %Y — %H:%M')}\n\n"
 
         parts = [time_ctx]
         if mem_str:

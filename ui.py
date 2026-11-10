@@ -17,6 +17,16 @@ from actions.weather import get_weather_summary
 
 BASE_DIR = Path(__file__).resolve().parent
 
+
+def _profile_city() -> str:
+    """HUD hava kartı için kayıtlı şehir (varsayılan Ankara)."""
+    try:
+        from engines.local.profile import load_profile
+        return load_profile().city
+    except Exception:
+        return "Ankara"
+
+
 SYSTEM_NAME = "J.A.R.V.I.S"
 MODEL_BADGE = "VOICE CORE · Windows · V3.2"
 
@@ -481,7 +491,7 @@ class JarvisUI:
         self._health_display  = ""
         self._health_hide_job = None
         self._weather_card = {
-            "city": "Istanbul",
+            "city": _profile_city(),
             "primary": "--",
             "details": ["Hava durumu yükleniyor..."],
         }
@@ -1623,13 +1633,13 @@ class JarvisUI:
     def _parse_weather_card(self, text: str) -> dict:
         if not text or "alınamadı" in text.lower() or "alınamadi" in text.lower():
             return {
-                "city": "Istanbul",
+                "city": _profile_city(),
                 "primary": "--",
                 "details": ["Hava durumu alınamadı."],
             }
 
         prefix, _, body = text.partition(":")
-        city = "Istanbul"
+        city = _profile_city()
         if " için" in prefix:
             city = prefix.split(" için", 1)[0].strip().title()
 
@@ -1657,11 +1667,11 @@ class JarvisUI:
 
     def _refresh_brief_cards(self):
         try:
-            weather = get_weather_summary("Istanbul")
+            weather = get_weather_summary()  # kayıtlı konum profili (varsayılan Ankara)
             self._weather_card = self._parse_weather_card(weather)
         except Exception:
             self._weather_card = {
-                "city": "Istanbul",
+                "city": _profile_city(),
                 "primary": "--",
                 "details": ["Hava durumu alınamadı."],
             }

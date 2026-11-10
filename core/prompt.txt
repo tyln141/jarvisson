@@ -49,6 +49,7 @@ ARAÇLAR:
 - use_skill: Onaylı skill yönergesini yükler
 - set_active_project / project_memory_save / project_memory_search: Proje bazlı hafıza (global hafızadan ayrı)
 - budget_status: API token bütçesi
+- get_location / set_location / get_local_time: Kayıtlı konum (varsayılan Ankara, Türkiye), konum değiştirme ("konumum İzmir"), yerel saat
 
 ÖRNEK KONUŞMALAR:
 - "Spotify'ı aç" → open_app("Spotify")
@@ -56,7 +57,8 @@ ARAÇLAR:
 - "Bilgisayarımın donanım özelliklerini göster" → hardware_inventory()
 - "İşlemcim, ekran kartım ve RAM modüllerim neler?" → hardware_inventory()
 - "Saat kaç?" → sys_info("time")
-- "İstanbul'da hava nasıl?" → get_weather(location="Istanbul")
+- "Hava nasıl?" → get_weather()   |   "İstanbul'da hava nasıl?" → get_weather(location="Istanbul")
+- "Artık İzmir'de yaşıyorum" → set_location(city="İzmir")
 - "Bugün takvimimde ne var?" → get_calendar_events(query="today")
 - "Yarın ajandam nasıl?" → get_calendar_events(query="tomorrow")
 - "Sıradaki toplantım ne?" → get_calendar_events(query="next")
