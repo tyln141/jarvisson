@@ -98,11 +98,25 @@ def _clip_region_to_screen(region: dict, virtual: dict) -> dict | None:
     return {"left": left, "top": top, "width": right - left, "height": bottom - top}
 
 
-def _capture_active_window() -> tuple[bool, str, str]:
+def _monitor_region(target: str) -> tuple[dict | None, str]:
+    """'monitor_2' -> physical-pixel region of that monitor (None if invalid)."""
+    try:
+        from engines.system.monitors import list_monitors, monitor_by_index
+        number = int(target.split("_", 1)[1])
+        mon = monitor_by_index(number, list_monitors())
+    except Exception:
+        return None, ""
+    if mon is None:
+        return None, ""
+    return {"left": mon.left, "top": mon.top, "width": mon.width, "height": mon.height}, f"Monitör {mon.index}"
+
+
+def _capture_active_window(target: str = "active_window") -> tuple[bool, str, str]:
     """Ekran görüntüsü al. (ok, file_path, window_title) döndürür.
 
-    Yalnızca aktif pencere yakalanır. Pencere alınamazsa birincil monitörün
-    tamamı yakalanır ve bu, dönen başlıkta açıkça belirtilir."""
+    Varsayılan: aktif pencere. target='monitor_N' ise N. monitörün tamamı.
+    Pencere alınamazsa birincil monitörün tamamı yakalanır ve bu, dönen
+    başlıkta açıkça belirtilir."""
     if not HAS_MSS:
         return False, "mss kütüphanesi kurulu değil. 'pip install mss' ile kur.", ""
 
@@ -110,8 +124,14 @@ def _capture_active_window() -> tuple[bool, str, str]:
 
     try:
         with mss.mss() as sct:
-            region = _active_window_region()
-            if region is not None:
+            region = None
+            if str(target).lower().startswith("monitor_"):
+                region, window_title = _monitor_region(str(target).lower())
+                if region is None:
+                    return False, f"'{target}' geçerli bir monitör değil (list_monitors ile bak).", ""
+            else:
+                region = _active_window_region()
+            if region is not None and not str(target).lower().startswith("monitor_"):
                 region = _clip_region_to_screen(region, sct.monitors[0])
             if region is not None:
                 screenshot = sct.grab(region)
@@ -291,7 +311,7 @@ def analyze_screen(query: str, target: str = "active_window") -> str:
             "Terminalde şunu çalıştır: pip install mss"
         )
 
-    ok, result, window_title = _capture_active_window()
+    ok, result, window_title = _capture_active_window(target)
     if not ok:
         return f"Ekran görüntüsü alınamadı: {result}"
 
@@ -313,7 +333,8 @@ def analyze_screen(query: str, target: str = "active_window") -> str:
             return f"Ekran görüntüsü alındı ama analiz tamamlanamadı: {exc}"
 
         if window_title:
-            return f"[Aktif pencere: {window_title}]\n{analysis}"
+            label = "Ekran" if str(target).lower().startswith("monitor_") else "Aktif pencere"
+            return f"[{label}: {window_title}]\n{analysis}"
         return analysis
     finally:
         try:

@@ -50,6 +50,10 @@ ARAÇLAR:
 - set_active_project / project_memory_save / project_memory_search: Proje bazlı hafıza (global hafızadan ayrı)
 - budget_status: API token bütçesi
 - get_location / set_location / get_local_time: Kayıtlı konum (varsayılan Ankara, Türkiye), konum değiştirme ("konumum İzmir"), yerel saat
+- list_monitors / list_windows / focus_window / move_window / close_window: Monitör ve pencere yönetimi ("Chrome'u 2. monitöre taşı"); analyze_screen(target="monitor_2") ikinci ekranı analiz eder
+- system_status: Gerçek zamanlı CPU/RAM/GPU/disk/ağ/pil durumu
+- workspace_list / workspace_add: Bağlı proje klasörleri (dosya araçları yalnızca bunların içinde çalışır)
+- file_list / file_read / file_search / file_mkdir / file_copy / file_move / file_trash / file_undo: Çalışma alanı dosya işlemleri (silme = Geri Dönüşüm Kutusu)
 
 ÖRNEK KONUŞMALAR:
 - "Spotify'ı aç" → open_app("Spotify")
