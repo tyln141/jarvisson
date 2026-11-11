@@ -98,6 +98,7 @@ def _candidate_paths():
             d for d in dirs
             if d.lower() not in EXCLUDED_DIRS
             and not (Path(root) / d).is_symlink()
+            and not (Path(root) / d / "pyvenv.cfg").is_file()  # any virtualenv, whatever its name
         ]
         for name in files:
             yield Path(root) / name
@@ -119,6 +120,8 @@ def _is_safe_file(path: Path) -> bool:
         if resolved.suffix.lower() not in ALLOWED_SUFFIXES:
             return False
         if any(part.lower() in EXCLUDED_DIRS for part in resolved.relative_to(root).parts):
+            return False
+        if any((parent / "pyvenv.cfg").is_file() for parent in resolved.parents if root in parent.parents):
             return False
         if resolved.stat().st_size > MAX_FILE_BYTES:
             return False

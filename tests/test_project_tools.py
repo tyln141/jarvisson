@@ -32,6 +32,19 @@ class ProjectToolsTests(unittest.TestCase):
         self.assertFalse(_is_safe_file(BASE_DIR / "config" / "api_keys.json"))
         self.assertFalse(_is_safe_file(BASE_DIR / ".env"))
 
+    def test_virtualenv_folders_are_skipped_whatever_their_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "env" / "Lib").mkdir(parents=True)
+            (root / "env" / "pyvenv.cfg").write_text("home = x\n", encoding="utf-8")
+            (root / "env" / "Lib" / "dep.py").write_text("x = 1\n", encoding="utf-8")
+            (root / "app.py").write_text("y = 2\n", encoding="utf-8")
+            with patch.object(project_tools, "BASE_DIR", root):
+                seen = {p.relative_to(root).as_posix() for p in project_tools._candidate_paths()}
+                self.assertEqual(seen, {"app.py"})
+                self.assertFalse(_is_safe_file(root / "env" / "Lib" / "dep.py"))
+                self.assertTrue(_is_safe_file(root / "app.py"))
+
     def test_source_files_are_listed(self):
         listing = list_project_files()
         self.assertIn("main.py", listing)
