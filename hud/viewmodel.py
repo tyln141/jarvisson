@@ -83,9 +83,27 @@ class HudViewModel:
         return sorted(self.runtime.registry.names())
 
     # status ----------------------------------------------------------------
+    @staticmethod
+    def live_usage_status() -> dict[str, Any]:
+        """Observation only: never part of the budget ratio/level. Unknown values read 'bilinmiyor'."""
+        from core import features, live_usage
+
+        if not features.is_enabled("live_usage"):
+            return {"state": "kapalı", "text": "Live kullanım: kapalı", "fields": {}}
+        latest = live_usage.latest_observation()
+        if not latest:
+            return {"state": "gözlemleniyor", "text": "Live kullanım: gözlemleniyor (doğrulanmadı)", "fields": {}}
+        fields = {name: ("bilinmiyor" if value is None else value) for name, value in latest["fields"].items()}
+        return {"state": "gözlemleniyor",
+                "text": "Live kullanım (gözlem, bütçeye dahil değil): "
+                        f"toplam {fields['total_token_count']}, girdi {fields['prompt_token_count']}, "
+                        f"çıktı {fields['response_token_count']}, düşünme {fields['thoughts_token_count']}",
+                "fields": fields}
+
     def status(self) -> dict[str, Any]:
         budget = self.runtime.budget.status()
         return {"state": getattr(self.ui, "_jarvis_state", "—") if self.ui else "—",
+                "live_usage": self.live_usage_status(),
                 "budget_ratio": budget["ratio"], "budget_level": budget["level"],
                 "active": len(self.active_tasks()), "approvals": len(self.pending_approvals()),
                 "time": time.strftime("%H:%M")}
