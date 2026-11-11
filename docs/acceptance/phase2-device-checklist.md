@@ -32,3 +32,5 @@ Komutlar: `python scripts/device_check.py --json` (algılama), `python scripts/d
 - Algılama aracı akış açmaz, kayıt/ekran görüntüsü almaz, ağ kullanmaz; testle doğrulanır (`pa.open` çağrılmaz).
 - Live kullanım gözlemi `JARVIS_FEATURE_LIVE_USAGE=0` ile kapanır; bütçe limitlerine dahil değildir.
 - Geri alma: ilgili `wp/s2a-*` dalı `git revert`.
+
+- Faz 2B kullanıcı prosedürü: `docs/acceptance/phase2b-test-procedure.md` (HAZIR, ÇALIŞTIRILMADI).
