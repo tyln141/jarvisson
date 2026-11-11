@@ -43,6 +43,68 @@ class MediaTests(unittest.TestCase):
             self.assertIn("ffmpeg kurulu değil", creator_tools.video_cut({"src": "a", "out": "b", "start": 0, "end": 1}))
 
 
+class VerticalCmdTests(unittest.TestCase):
+    def test_filter_covers_target_then_crops_and_sets_sar(self):
+        cmd = media.vertical_cmd("ffmpeg", "a.mp4", "o.mp4")
+        vf = cmd[cmd.index("-vf") + 1]
+        self.assertIn("force_original_aspect_ratio=increase", vf)
+        self.assertIn("crop=1080:1920", vf)
+        self.assertTrue(vf.endswith("setsar=1"))
+        self.assertNotIn("ih*9/16", vf)
+        self.assertIn("yuv420p", cmd)
+
+
+def _probe(ffprobe, path):
+    import subprocess
+    out = subprocess.run(
+        [ffprobe, "-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,"
+         "sample_aspect_ratio,duration", "-of", "json", str(path)],
+        capture_output=True, text=True, timeout=60).stdout
+    return json.loads(out)["streams"]
+
+
+class VerticalRealFfmpegTests(unittest.TestCase):
+    """Gerçek ffmpeg + sentetik medya (geçici klasör). ffmpeg yoksa ATLANIR (doğrulanmadı sayılır)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import shutil
+        cls.ffmpeg = media.find_ffmpeg() or shutil.which("ffmpeg")
+        cls.ffprobe = shutil.which("ffprobe")
+        if not cls.ffmpeg or not cls.ffprobe:
+            raise unittest.SkipTest("ffmpeg/ffprobe yok: gerçek render NOT VERIFIED")
+
+    def _make_src(self, tmp, w, h):
+        import subprocess
+        src = Path(tmp) / f"src_{w}x{h}.mp4"
+        r = subprocess.run(
+            [self.ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+             "-f", "lavfi", "-i", f"testsrc2=size={w}x{h}:rate=25:duration=2",
+             "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(src)],
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return src
+
+    def test_three_source_shapes_become_1080x1920_sar1_in_sync(self):
+        import subprocess
+        for w, h in ((1280, 720), (720, 1280), (720, 1600)):
+            with self.subTest(src=f"{w}x{h}"), tempfile.TemporaryDirectory() as tmp:
+                src = self._make_src(tmp, w, h)
+                out = Path(tmp) / "out.mp4"
+                r = subprocess.run(media.vertical_cmd(self.ffmpeg, src, out),
+                                   capture_output=True, text=True, timeout=180)
+                self.assertEqual(r.returncode, 0, r.stderr[-400:])
+                streams = _probe(self.ffprobe, out)
+                v = next(s for s in streams if s["codec_type"] == "video")
+                a = next(s for s in streams if s["codec_type"] == "audio")
+                self.assertEqual((v["width"], v["height"]), (1080, 1920))
+                self.assertIn(v["sample_aspect_ratio"], ("1:1", "N/A"))
+                self.assertEqual(v["codec_name"], "h264")
+                self.assertEqual(a["codec_name"], "aac")
+                self.assertLess(abs(float(v["duration"]) - float(a["duration"])), 0.12)
+
+
 class HighlightTests(unittest.TestCase):
     def segs(self):
         return [Segment(i * 5, i * 5 + 5, t, e) for i, (t, e) in enumerate([

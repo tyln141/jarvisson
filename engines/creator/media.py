@@ -66,9 +66,14 @@ def frame_cmd(ffmpeg: str, src, at: float, out) -> list[str]:
 
 
 def vertical_cmd(ffmpeg: str, src, out) -> list[str]:
-    """9:16 center crop for Shorts/Reels/TikTok."""
-    return [ffmpeg, "-y", "-hide_banner", "-i", _p(src), "-vf", "crop=ih*9/16:ih,scale=1080:1920",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", _p(out)]
+    """9:16 (1080x1920, SAR 1:1) center crop for Shorts/Reels/TikTok.
+
+    Scale to *cover* the target first, then crop: valid for any source shape
+    (wide, 9:16, or narrower than 9:16)."""
+    vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1"
+    return [ffmpeg, "-y", "-hide_banner", "-i", _p(src), "-vf", vf,
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", _p(out)]
 
 
 def silence_detect_cmd(ffmpeg: str, src, noise_db: int = -35, min_s: float = 0.6) -> list[str]:
