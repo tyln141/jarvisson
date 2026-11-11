@@ -8,5 +8,7 @@ Pillow>=12.3,<13
 requests>=2.34,<3
 pyperclip>=1.11,<2
 mss>=10.2,<11
+# Windows'ta sistem saat dilimi veritabanı yok; zoneinfo (Europe/Istanbul vb.) için gerekli
+tzdata>=2025.2,<2027
 # WhatsApp send_now otomatik gönderimi için (yoksa "kurulu değil" döner)
 PyAutoGUI>=0.9.54,<1
