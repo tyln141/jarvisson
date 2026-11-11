@@ -1,0 +1,614 @@
+=====================================================================
+JARVIS V3 - KAPSAMLI TEKNIK ANALIZ, HUD TASARIM INCELEMESI VE
+BUTUNLESIK GELISTIRME YOL HARITASI
+=====================================================================
+Tarih        : 2026-11-11
+Kapsam       : Yalnizca analiz ve planlama. Bu belge disinda hicbir dosya
+               yazilmadi, hicbir kod degistirilmedi.
+Dikkat       : Kullanici talimatinin ortasi (bolum 1'den sonraki kisim)
+               iletilirken kesilmisti. Bu belge, gorulebilen amac ve
+               kisitlara gore hazirlandi. Eksik kalan bolum basliklari
+               varsa, asagidaki 12. bolumdeki "Acik sorular" listesine
+               bakin.
+
+Kanit etiketleri (her bulgunun yaninda):
+  [DOGRULANDI]  Komutla / testle bu oturumda olculdu.
+  [OKUNDU]      Kaynak kod veya belge okunarak saptandi, calistirilmadi.
+  [CIKARIM]     Okunan koddan yapilan mantiksal cikarim; kanitlanmadi.
+  [OLCULMEDI]   Bilerek veya zorunlu olarak olculemedi.
+
+---------------------------------------------------------------------
+1. PROJENIN AMACI VE BU ANALIZIN KURALLARI
+---------------------------------------------------------------------
+Amac: Mevcut JARVIS V3.2'yi bastan yazmadan, mevcut mimarisini ve
+calisan ozelliklerini koruyarak; gelismis, moduler, guvenli ve yari
+otonom bir kisisel yapay zeka asistanina donusturmek.
+
+Bu analizde uyulan kurallar:
+ - Kaynak kod dosyasi degistirilmedi, olusturulmadi, silinmedi.
+ - Paket kurulmadi/guncellenmedi/kaldirilmadi.
+ - Git commit/reset/checkout yapilmadi.
+ - API baglantisi kurulmadi; canli sistem degistirilmedi.
+ - Yapilandirma dosyalari degistirilmedi.
+ - Tek yazma: bu "Analiz.txt" dosyasi (Masaustu, proje DISINDA).
+
+---------------------------------------------------------------------
+2. CALISMA ORTAMI
+---------------------------------------------------------------------
+Donanim (kullanici beyani): i5-9400F, RTX 2060 6 GB, 16 GB RAM,
+cift monitor. Isletim sistemi: Windows 11 Pro 10.0.26200.
+
+Yazilim (bu oturumda dogrulandi) [DOGRULANDI]:
+ - Node.js 24.18.0, npm 11.16.0, .NET SDK 10.0.401
+ - Python 3.12.8 (sistem), Python 3.14.7 (yuklu, varsayilan "py")
+ - Python 3.14 sanal ortami: %LOCALAPPDATA%\JARVIS\venv314
+ - uv/uvx, rtk, ruff 0.16.7, pyright 1.1.414 kurulu
+ - FFmpeg ve FFprobe 9.0.2 (Gyan, kullanici kapsami, WinGet\Links)
+ - Claude Code 2.1.322
+ - gh (GitHub CLI) kurulu degil
+ - Tk/Tcl surumu 3.14'te 9.0 (3.12'de 8.6 idi)
+
+Onemli klasorler:
+ - Canli V3 : C:\Users\tayla\OneDrive\Desktop\jarvis
+              (git: main; gercek depo OneDrive disinda,
+               C:\Users\tayla\.jarvis-git\jarvis.git)
+ - Eski V1  : C:\Users\tayla\JARVIS  (terk edilmis, Gemini+webui,
+               kendi .venv'i ve .env dosyasi var)
+ - Yedek    : C:\Users\tayla\JARVIS_BACKUPS\jarvis-v3.2-pre-v3-...zip
+ - Calisma verisi: %APPDATA%\JARVIS (audit, config.json, jarvis.db,
+               memory.db, secrets.json - DPAPI)
+ - Ham arsivler: Downloads\ (jarvis-3.0.0, 4.6.2, Windows.-.JARVIS.V3,
+               JARVIS_C_Plan_V3_Updated*)
+
+---------------------------------------------------------------------
+3. GIT VE SURUM DURUMU [DOGRULANDI]
+---------------------------------------------------------------------
+Dal: main. Commit'ler (yeniden eskiye):
+  084b748  fix: add tzdata for Windows timezone support   (bu oturum)
+  e0f09ba  Phase 6: Developer engine
+  b21fe06  Phase 5: Creator engine
+  c39087e  HUD Control Center
+  1688430  Phase 4: System Engine
+  9a63dd9  Phase 3: Local Intelligence
+  a7c1455  Phase 1+2: Agent Core + Live stability
+  9209bf4  Phase 0: Core Foundation / guvenlik sertlestirme
+  c8a6b2b  Baseline: JARVIS V3.2 (pre-V3 snapshot)
+Etiketler: v3.2-baseline, v3-phase0, v3-phase1-2, v3-phase3,
+v3-phase4, v3-phase-hud, v3-phase5, v3-phase6.
+Izlenmeyen dosyalar: DEVELOPMENT_TOOLS_AUDIT.md, HANDOFF.md,
+SECURITY_REMEDIATION_PLAN.md (commit edilmedi, bilerek) ve yeni
+belirmis "ornek hud/" klasoru (kullanici ekledi: HUD tasarim
+taslagi PNG; bkz. bolum 8.5).
+
+"Faz 7" hicbir belgede tanimli degil. Eski HANDOFF.md "Faz 7'den
+devam" diyor ama kapsam yok.
+
+---------------------------------------------------------------------
+4. MIMARI HARITA
+---------------------------------------------------------------------
+4.1 Katmanlar [OKUNDU]
+ a) Giris/UI      : main.py (1618 satir), ui.py (~96 KB, 115 metot),
+                    wakeup_listener.py, hud/ (2 dosya, ~380 satir)
+ b) Canli ses     : main.py icindeki JarvisLive (31 metot, ~960 satir):
+                    Gemini Live (v1alpha), mikrofon, hoparlor, arac
+                    cagrilari, yeniden baglanma (live/reconnect.py)
+ c) Cekirdek      : core/ (~25 modul): tool_registry, tool_gateway,
+                    policy, approvals, audit, redaction, task_manager,
+                    jobs, planner, executor, orchestrator, memory_store,
+                    models (yonlendirme+butce), skills, features,
+                    secure_storage, runtime (servis kabi), events
+ d) Motorlar      : engines/local (konum/hava/saat),
+                    engines/system (monitor, pencere, telemetri,
+                    sandbox dosya), engines/creator (ffmpeg, vurgu,
+                    kapak, Premiere XML, After Effects JSX, taslak,
+                    YouTube), engines/dev (korumali yama, git, komut
+                    calistirici, hata ayiklama dongusu)
+ e) Araclar       : tools/ (agent, creator, dev, local, system; toplam
+                    50 ToolDef) + actions/ (eski yerlesik 21 arac:
+                    open_app, shell_run, whatsapp, ekran analizi vb.)
+ f) Depolama      : SQLite (jarvis.db: isler+kullanim, memory.db),
+                    JSON (hafiza, config), DPAPI (secrets.json)
+
+4.2 Tipik akis [OKUNDU]
+ Kullanici (ses/yazi) -> JarvisLive -> Gemini Live arac cagrisi ->
+ ToolGateway.admit() [dogrulama -> politika -> HUD onayi -> gorev
+ defteri -> denetim] -> arac calisir -> sonuc Gemini'ye doner.
+ Hedef (goal) akisi: Orchestrator -> Planner (LLM onerir, kod dogrular,
+ en fazla 8 adim, rekursif delegasyon yasak) -> Executor -> her adim
+ Runtime.run_tool_sync ile yine gateway'den gecer.
+
+4.3 Arac risk dagilimi (tools/*.py) [DOGRULANDI]
+ read 19, write 22, high 8, critical 1 (toplam 50).
+ actions/ altindaki 21 yerlesik aracin riski main.py icindeki
+ tablodan gelir (ayrica incelenmedi).
+
+4.4 Ozellik bayraklari (core/features.py) [OKUNDU]
+ policy_enforce=acik, audit_log=acik, live_resumption=acik,
+ dev_self_modify=KAPALI, control_center=acik, async_tools=acik.
+ Oncelik: ortam degiskeni > kullanici config > varsayilan.
+ Dil modelinin bu bayraklari degistirebilecegi bir araci yok.
+
+4.5 Model yonlendirme ve butce [OKUNDU]
+ Katmanlar: lite/fast/strong (varsayilan gemini-2.5-flash-lite /
+ flash / pro). Butce: gunluk 1M, aylik 20M, gorev basina 150K token;
+ %80 uyari, %100 durdurma; %80 ustunde "strong" -> "fast",
+ %95 ustunde "fast" -> "lite". Fiyat koda yazilmamis (iyi).
+ Not [OLCULMEDI]: Model adlari (ozellikle Live icin
+ "models/gemini-2.5-flash-native-audio-latest") 2026-11 itibariyla
+ hala gecerli mi dogrulanmadi; API kullanmak yasaktir bu analizde.
+
+---------------------------------------------------------------------
+5. GUVENLIK MIMARISI VE DURUMU
+---------------------------------------------------------------------
+5.1 Guclu yanlar [OKUNDU]
+ - Tek gecit: tum arac cagrilari ToolGateway.admit() uzerinden.
+ - Politika fail-closed: bilinmeyen risk = write; critical her zaman
+   onay ister (bayrakla bile kapanmaz).
+ - Onay YALNIZCA HUD'dan; sesli "evet" onay sayilmaz (enjekte ses
+   riskine karsi). Zaman asimi/iptal = reddet.
+ - Taint takibi: ekran/web icerigi okunduktan sonra yazma araclari onay
+   ister (prompt injection savunmasi). Yeni kullanici turunda sifirlanir.
+ - Harici etkili cagrilar (WhatsApp send_now, delete_*) onayli.
+ - Denetim gunlugu (JSONL, sir maskeli, yazma hatasi aracları bozmaz).
+ - Sir saklama: DPAPI (%APPDATA%\JARVIS\secrets.json) veya ortam
+   degiskeni; proje dizinindeki config yalnizca sablon.
+ - Dosya sandbox'i: yalnizca kullanicinin bagladigi calisma alanlari,
+   gercek yol cozumleme (.., symlink, junction, 8.3, UNC), kimlik
+   dosyalari okunamaz, silme = Geri Donusum Kutusu, geri alma gunlugu.
+ - Dev motoru: kendi kaynagini yamalamak varsayilan kapali; git'te
+   main/master/production'a commit yok, push yok, hook'lar kapali;
+   komut calistirici izinli liste + temizlenmis ortam (sir iceren
+   degiskenler cikarilir) + zaman asimi; "OS sandbox degildir" diye
+   acikca belgelenmis ve bu yuzden high risk/HUD onayli.
+ - YouTube yayini: critical, icerik ozetine (hash) + baslik/gizlilik
+   eslesmesine bagli, varsayilan private.
+ - Emergency Stop: isleri, onaylari ve sesi keser.
+
+5.2 Bu oturumda dogrulanan guvenlik durumu [DOGRULANDI]
+ - Kimlik: settings.json gecerli JSON. KMYAI uc noktasi
+   (https://www.kmyai.cloud/api): anahtarla /v1/models 200, anahtarsiz
+   401. Kimlik kaynagi settings.json (surec ortami settings ile ayni,
+   kayit defteri ile farkli). Hicbir anahtar degeri yazdirilmadi.
+ - Taramada eski anahtar kopyasi bulunmadi: oturum kayitlari, gecmis,
+   file-history, proje, MCP yapilandirmasi, PowerShell gecmisi icin 0
+   eslesme (temizlik isaretcileri mevcut).
+ - Sonradan olusan yeni kopya (settings.json.before-repair-...bak) bu
+   oturumda silindi.
+ - Hala acik: settings.json.backup-20261110-203127 (maskeli gorunuyor,
+   dusuk risk; bilerek silinmedi) ve HKCU\Environment icindeki 13
+   karakterlik ANTHROPIC_AUTH_TOKEN yer tutucusu (Claude Code disi
+   araclarda karisiklik riski; bilerek silinmedi).
+
+5.3 Acik riskler [OKUNDU/CIKARIM]
+ R1  MCP sunuculari surum sabitlenmemis: serena (git HEAD), playwright
+     @latest, desktop-commander @latest, context7 surumsuz. Tedarik
+     zinciri riski. Onerilen sabitler: playwright 0.0.85, context7
+     4.6.0, desktop-commander 0.3.2 (veya kaldirma), serena v2.1.0.
+     (npm view ve git ls-remote ile saptandi; degisiklik notlari
+     incelenmedi.)
+ R2  V1 klasorunde (C:\Users\tayla\JARVIS) .env dosyasi duz metin
+     GEMINI_API_KEY iceriyor olabilir [CIKARIM: dosyanin degeri
+     okunmadi/yazdirilmadi; gercek anahtar olup olmadigi bilinmiyor].
+     V1 terk edildigi icin arsivlenmeli/anahtar iptal edilmeli.
+ R3  Test/calisma artiklari: engines/dev/gitguard.py modul
+     yuklenirken her calismada bir "jarvis-nohooks-*" gecici klasoru
+     aciyor ve hic silmiyor [DOGRULANDI: kod okundu, %TEMP%'te 11
+     klasor var]. Kucuk ama surekli birikir.
+ R4  Gemini Live ve ses katmani gercek cihazda hic denenmedi
+     [OLCULMEDI]; "taint" sifirlama hoparlorden gelen ses nedeniyle
+     yanlis tetiklenebilir (Faz 0 notlarinda zaten belgeli).
+ R5  analyze_screen DPI/cift monitor yakalama gercek cihazda
+     dogrulanmadi; ekran goruntuleri hassas veri icerebilir.
+ R6  Proje klasoru OneDrive icinde: ileride config/api_keys.json
+     olusturulursa buluta senkronlanir (DPAPI yolu dogru olandir).
+
+---------------------------------------------------------------------
+6. DOGRULAMA SONUCLARI (bu oturumda olculdu)
+---------------------------------------------------------------------
+6.1 Testler [DOGRULANDI]
+ - Python 3.12: 235/235 gecti (ilk tur).
+ - Python 3.14.7, tzdata'siz: 231/235 (4 hata, hepsi
+   test_local_intelligence icinde).
+ - Kok neden: Windows'ta sistem IANA saat dilimi veritabani yok;
+   requirements.txt'te tzdata eksikti (3.12 ortaminda paket zaten
+   kuruluydu, bu yuzden hata maskelenmisti). Profil kaydet/yukle
+   testleri de ayni nedenle dustu (dogrulandi).
+ - tzdata 2026.6 kurulunca 3.14.7: 235/235 gecti. Duzeltme commit
+   edildi (084b748: requirements.txt'e tzdata>=2025.2,<2027).
+ - pip check: bozuk gereksinim yok.
+ - Test kapsami sinirlari: testler gercek Gemini, mikrofon, hoparlor,
+   gercek Tk penceresi ve gercek cihaz yakalamasi icermez.
+
+6.2 Python 3.14 bagimlilik durumu [DOGRULANDI]
+ google-genai 2.34.0, PyAudioWPatch 0.2.12.9, SpeechRecognition 3.17.0,
+ psutil 7.2.2, Pillow 12.3.0, requests 2.34.2, pyperclip 1.11.0,
+ mss 10.2.0, tzdata 2026.6, PyAutoGUI 0.9.54 (+ pytweening,
+ pyscreeze, pygetwindow, mouseinfo, pyrect, pymsgbox).
+ PyAutoGUI zinciri yalnizca kaynak paketi (sdist) olarak dagitiliyor;
+ kurulumda setup.py calisir (saf Python). 16 modul GUI acmadan 3.14'te
+ hatasiz iceri aktarildi. 3.14'e ozgu kaldirilmis API kullanimi
+ bulunmadi (iki asyncio.get_event_loop cagrisi calisan dongu icinde).
+ pip, Turkce konsolda cp1254 yuzunden cokuyor: kurulum komutlarinda
+ PYTHONUTF8=1 gerekli.
+
+6.3 Statik analiz
+ Pyright 'basic' (yalnizca raporlama, proje yapilandirmasi
+ degistirilmedi) [DOGRULANDI]: 105 dosya, 140 hata (kaynak 80, test 60),
+ eksik import 0.
+   reportOptionalMemberAccess 79, reportAttributeAccessIssue 23,
+   reportArgumentType 19, reportOptionalSubscript 17, diger 2.
+   En yogun: engines/system/windows.py 35 (buyuk olasilikla tek ctypes
+   kalibi) [CIKARIM], tests/test_live_support.py 32, main.py 28,
+   engines/system/monitors.py 5.
+   (Ilk tarama gecici yapilandirma hatasiyla 155 sahte "eksik import"
+   gostermisti; extraPaths eklenince duzeldi.)
+ Ruff 0.16.7 [DOGRULANDI]: 233 bulgu (76 otomatik duzeltilebilir),
+ ruff.toml yok; sayilar kural seti tanimsiz oldugu icin kesin
+ karsilastirilamaz. Davranis riski tasiyanlar (S606, S608, PLW1510,
+ DTZ) incelenmedi.
+
+6.4 Creator Engine gercek render testi [DOGRULANDI]
+ Yontem: gecici klasorde (Turkce karakter + bosluk) sentetik 16:9, 10 sn
+ kaynak; 3.0 sn'de ayni anda beyaz flas + 1 kHz bip. JARVIS'in kendi
+ video_cut ve video_to_vertical arac fonksiyonlari cagrildi; media.run
+ gozlemciyle sarilip JARVIS'in urettigi gercek argv yakalandi. 28
+ kontrolun 26'si gecti.
+  - Kesim (2-6 sn): sure 4.000 sn, h264 High yuv420p + aac 48 kHz,
+    flas 1.0 sn / bip 1.008 sn -> ses-goruntu kaymasi 8 ms.
+  - Dikey: 1080x1920, tam 9:16, sure 10 sn, senkron korunuyor.
+  - Hata yolu: bitis<baslangic reddi, calisma alani disi yol reddi,
+    zaten 9:16 kaynak calisiyor.
+  BASARISIZ 1 (gercek hata): 9:16'dan DAHA DAR kaynaklarda (ornegin
+   720x1600, 9:20 telefon videosu) "crop=ih*9/16:ih" genisligi girdiden
+   buyuk hesapliyor; ffmpeg "Invalid too big ... width '900'" ile
+   cikiyor. Arac hata mesaji donduruyor, sessiz degil, ama video
+   islenmiyor. Denenen alternatif filtre bu kaynakta basarili oldu
+   (JARVIS koduna uygulanmadi).
+  BASARISIZ 2 (kucuk): cikti SAR 404:405 (crop genisligi cift sayiya
+   yuvarlaniyor, 405->404); gorsel etki %0.25, metadata kusuru.
+  Test KAPSAMI DISI: ToolGateway/politika/HUD onayi, Gemini arac
+  cagrisi yolu, concat/extract_audio/frame komut kuruculari.
+
+---------------------------------------------------------------------
+7. BASLATICI VE KURULUM UYUMLULUGU [OKUNDU]
+---------------------------------------------------------------------
+ - BASLAT_JARVIS.bat proje ICINDEKI "venv\Scripts\python.exe" yolunu
+   bekler; yoksa "py -3 -m venv venv" ile OneDrive icinde yeni ortam
+   olusturur (py varsayilani su an 3.14). Yeni venv314'u KULLANMAZ.
+ - Paket kontrolu yalnizca google.genai, pyaudiowpatch, psutil,
+   requests import eder; eski bir ortamda tzdata eksikse FARK ETMEZ.
+ - KURULUM_TR.md "venv\Scripts\activate.bat" ve "Python 3.11+" der;
+   kodda asyncio.TaskGroup (3.11+) kullanildigindan tutarli.
+ - BASLAT_GUNCEL_KAYNAK.bat yalnizca BASLAT_JARVIS.bat'i cagirir.
+ - pyrightconfig.json: Linux bicimli "venv/lib/python3.14/site-
+   packages" ve proje ici "venv" yolu iceriyor; Windows'ta gecersiz.
+   typeCheckingMode su an "off".
+ Acilis zinciri: main() -> JarvisUI() (Tk) -> arka plan thread'inde
+ wait_for_api_key() -> JarvisLive(ui) -> (bayrak aciksa) HUD Kontrol
+ Merkezi -> asyncio.run(jarvis.run()) -> genai.Client(v1alpha) ->
+ live.connect(LIVE_MODEL). Uygulama bu oturumda BASLATILMADI.
+
+---------------------------------------------------------------------
+8. HUD TASARIM INCELEMESI
+---------------------------------------------------------------------
+8.1 Mevcut durum [OKUNDU]
+ IKI ayri arayuz var:
+ (A) Eski "orb" penceresi: ui.py (JarvisUI, ~96 KB, 115 metot).
+     Tk koku (tk.Tk), tam ekran/her zaman ustte gecisleri, orb
+     animasyonu, ses efektleri (SoundManager), API anahtari kurulum
+     ekrani, onay penceresi (request_approval, varsayilan odak "RED").
+ (B) Kontrol Merkezi: hud/control_center.py (290 satir) +
+     hud/viewmodel.py (91 satir). Ayni Tk kokunun Toplevel'i.
+     Ikinci monitore yerlesir (birincil olmayan ilk monitor; yoksa
+     ilk). Duzen: ust durum seridi; sol panel (sohbet gecmisi, onceki
+     gorevler, projeler+proje hafizasi, skill/araclar); orta (orb +
+     ses dalgasi, calisma alani/monitor onizleme); sag (aktif
+     gorevler + ilerleme + iptal, onay bekleyenler); alt cubuk
+     (komut girisi, Mikrofon, Duraklat, Proje bagla, ACIL DURDUR).
+ Mimari kalite: GOSTERIM ve VERI ayrilmis (HudViewModel Tk'den
+ bagimsiz, birim testli: tests/test_hud.py, 126 satir). Worker
+ thread'ler Tk'ye dokunmaz; yenileme Tk thread'inde 1 sn'lik
+ yoklama ile yapilir. Monitor onizlemesi varsayilan KAPALI ve
+ kaydedilmez/gonderilmez (gizlilik acisindan dogru karar).
+ HUD hatasi asistani cokertmez (try/except).
+
+8.2 Guclu yanlar
+ - View-model ayrimi ve test edilebilirlik.
+ - Gizlilik varsayilanlari (onizleme kapali, ekran icerigi saklanmaz).
+ - Risk gorunurlugu: bekleyen onaylar, token butcesi durumu, ACIL
+   DURDUR kirmizi ve her zaman erisilebilir.
+ - Ozellik bayragi ile tek satirda kapatilabilir (rollback).
+ - Tutarli koyu/cyan tema (BG #050b16, cyan #22d3ee); durum renkleri
+   (dinliyor=cyan, konusuyor=yesil, dusunuyor=kehribar, hata=kirmizi).
+
+8.3 Zayif yanlar ve riskler
+ H1  [OKUNDU] Iki UI, ayni kok pencereyi paylasiyor ve orb iki yerde
+     cizilir; sorumluluk sinirlari belirsiz. ui.py "tanri sinifi"
+     (115 metot, kurulum + onay + ses + animasyon + durum).
+ H2  [OKUNDU] Onaylar Kontrol Merkezi'nde yalnizca GOSTERILIYOR
+     ("Onay bekleyenler" listesi); asil onay ayri bir ust pencerede
+     (ui.py request_approval). Onay deneyimi iki yere bolunmus; HUD'dan
+     tek tikla onay/red, ayrinti (arac, risk, arguman ozeti) yok.
+ H3  [OKUNDU] Her saniye tum liste kutulari karsilastirilip yeniden
+     dolduruluyor; secili satir icerik degisince kayboluyor
+     (gorev listesinde secimi korumaz) -> "iptal et" tiklarken secimin
+     kaybolma riski [CIKARIM].
+ H4  [OKUNDU] Orb/dalga animasyonu her 60 ms'de tum canvas'i silip
+     yeniden ciziyor (~16 fps); Tk 9.0'da performansi OLCULMEDI.
+ H5  [OKUNDU] Monitor onizlemesi ana (Tk) thread'inde saniyede bir
+     tam cozunurlukte mss ile yakalayip PIL ile kucultuyor; yuksek
+     cozunurlukte arayuzu takildirabilir [CIKARIM]. Yakalama hatasi
+     sessizce onizlemeyi kapatir.
+ H6  [CIKARIM, dogrulanmadi] close() yalnizca 1 sn'lik yoklamayi iptal
+     ediyor; 60 ms'lik _animate dongusu iptal edilmiyor. Pencere
+     kapaninca yok edilmis canvas'a erisim "TclError" verebilir.
+ H7  [OKUNDU] Sabit piksel yazi tipleri ve genislikler; DPI/olcek ve
+     ikinci monitor farkli olcek senaryosu icin kanit yok. Ekran
+     okuyucu/klavye gezinmesi/yuksek kontrast desteği yok.
+ H8  [OKUNDU] Tum yazilar kodun icine gomulu Turkce metin (i18n yok);
+     renkler/yazi tipleri tek bir yerde jeton (token) olarak degil,
+     dosya basinda sabit; ui.py ise kendi renk/yazi seti kullanir.
+ H9  [OKUNDU] Gorev adimlari ve denetim gunlugu HUD'da gosterilmiyor
+     (yalnizca "Adimlar: a -> b"); neden/hangi arac/ne zaman
+     goruntulenemiyor. Audit JSONL sadece diskte.
+ H10 [OLCULMEDI] Tk 9.0 ile ozel canvas cizimi, fontlar, cift monitor
+     yerlesimi ve topmost/tam ekran gecisleri hic acilmadi.
+
+8.4 Tasarim onerileri (kod yazmadan; yonler)
+ T1  Tek "Komuta Merkezi" kabugu: orb penceresi kucuk "overlay"
+     (durum + ses) olarak kalsin; tum yonetim Kontrol Merkezi'nde
+     olsun. ui.py'yi sorumluluklara bol (onay, kurulum, ses efekti,
+     orb) - yeniden yazmadan, parca parca.
+ T2  Onay Merkezi: bekleyen onaylar HUD panelinde, ayrintili
+     (arac adi, risk rozeti, arguman ozeti, neden), "Onayla/Reddet",
+     zaman asimi sayaci, kritik olanlar icin ek dogrulama; sesli onay
+     yine kabul edilmeyecek.
+ T3  Gorev zaman cizelgesi: Planner adimlari, her adimin arac/risk/
+     durumu, token tuketimi, iptal. Audit gorunumu (son N olay,
+     filtre: onay/red/hata).
+ T4  Risk rozetleri ve "yetki gorunurlugu": calisma alani kokleri,
+     aktif ozellik bayraklari, Dev self-modify durumu, taint durumu
+     (guvenilmeyen icerik okundu) HUD'da acikca gorunsun.
+ T5  Performans: veri degisimine dayali guncelleme (olay yolu +
+     yoklama yedek), secim koruma, onizleme icin ayri thread ve
+     dusuk cozunurluk/dusuk fps, animasyon icin ayri iptal.
+ T6  Erisilebilirlik ve olcek: DPI farkindaligi, olceklenebilir yazi,
+     klavye kisayollari (ACIL DURDUR dahil), kontrast kontrolu.
+ T7  Tasarim jetonlari: renk/yazi/aralik tek modulde; iki UI
+     ayni jetonlari kullansin.
+ T8  Test: view-model testleri korunup genisletilsin; Tk'li bir
+     "duman" testi yalnizca acilis/kapanis icin (gercek cihaz
+     elle test listesi ayrica).
+
+8.5 HEDEF HUD ORNEGI ILE KARSILASTIRMA [OKUNDU: gorsel incelendi]
+ Depoda kullanicinin eklediği (izlenmeyen, bu analizi yapan
+ tarafindan OLUSTURULMAMIS) "ornek hud" klasoru var: tek dosya,
+ "Ekran goruntusu 2026-11-10 234337.png" (~920 KB). Bu bir TASARIM
+ TASLAGI (mockup), calisan kod degil.
+
+ Taslakta gorulen bolumler:
+  - Sol gezinme: Command Center, AI Core, Agents, Tasks, Calendar,
+    Memory, Conversations, Knowledge Base, Tools & Skills, Workflows;
+    altta ses durumu (dalga + "Tap to Speak") ve "Focus Mode".
+  - Ust serit: SYSTEM STATUS, buyuk saat/tarih, arama, bildirim,
+    ayarlar, operator profili.
+  - Orta: "AI CORE" kuresi (orb). Sol ust "AI Core Overview"
+    (AI Core, Memory, Voice, Agents, LLMs, System).
+  - Sag: "Live Intelligence Feed" (proaktif bildirimler).
+  - Orta alt: "Active Agents" (Coding, Research, Memory, Browser,
+    Task, System), "Mission Timeline", "Quick Commands".
+  - Alt: "System Monitor" (CPU/RAM/Disk gostergeleri), "Memory
+    Insights", "LLM Status" (Claude, OpenAI, Gemini, Groq,
+    OpenRouter, Ollama, Claude Code, Cursor, Copilot).
+  - En alt cubuk: konum, hava, ag, "TALK TO JARVIS", "Executive
+    Briefing".
+ Taslaktaki ornek veriler gercek degil (ornegin tarih "15 June
+ 2026", surum "v3.0.0", konum "Bhimber, Paki...", 3.380 hafiza,
+ dokuz LLM saglayici). Bunlar yer tutucu olarak ele alinmali.
+
+ Mevcut kodla esleme (var / kismen / yok):
+  VAR     Sistem izleme: engines/system/telemetry.py
+  VAR     Konum + hava + yerel saat: engines/local (varsayilan Ankara)
+  VAR     Gorevler ve ilerleme: core/jobs + HudViewModel
+  VAR     Hafiza: core/memory_store; skill/arac listesi: core/skills
+  VAR     Takvim/hatirlatici: actions/calendar, actions/reminders
+  VAR     Ses durumu, mikrofon, duraklat, ACIL DURDUR: ControlCenter
+  KISMEN  Mission Timeline: planner adimlari checkpoint'te var,
+          zaman cizelgesi/planli is gorunumu yok (content_calendar
+          yalniz Creator taslaklari icin)
+  KISMEN  Quick Commands: komut girisi var, hazir kisayol yok
+  KISMEN  Arama/bildirim/ayarlar: eski ui.py'de API ayar ekrani var,
+          Kontrol Merkezi'nde yok
+  YOK     "Agents" (Coding/Research/Browser... paralel ajanlar):
+          kodda coklu-ajan kavrami yok; planner rekursif delegasyonu
+          bilincli olarak yasaklar (NEVER_PLANNABLE: delegate_task).
+          Bu paneller UI'dan once bir mimari karar gerektirir.
+  YOK     "Live Intelligence Feed" (proaktif bildirim/ogut): bir
+          olay uretici/motor yok; proaktif oneriler guvenlik ve
+          dikkat (gurultu) yonunden ayri tasarim ister.
+  YOK     "LLM Status" 9 saglayici: JARVIS yalniz Gemini kullanir.
+          Diger saglayicilar icin API anahtari yonetimi, maliyet ve
+          sir saklama (DPAPI) kapsami gerekir; "Claude Code/Cursor/
+          Copilot" JARVIS disi gelistirme araclaridir, JARVIS
+          calisma zamani durumuyla karistirilmamali.
+  YOK     Executive Briefing: gunluk ozet motoru yok (hava, takvim,
+          gorevler birlestirilebilir; ayrica tasarlanmali).
+
+ Teknik uygulanabilirlik (Tk ile) [CIKARIM]:
+  Taslak; yari saydam cam paneller, parlama (glow), degrade, yuvarlak
+  koseler, kure render'i ve ince ikonlar iceriyor. Duz Tk/Canvas bu
+  gorunumu yaklasik %60-70 verebilir: onceden uretilmis (PIL ile)
+  arka plan/parlama gorselleri ve ikon dosyalariyla; gercek bulaniklik
+  (blur) ve ince antialias zordur, animasyon CPU'dadir (i5-9400F
+  yeterli, ancak 16 fps animasyon + monitor onizlemesi birlikte
+  zorlayabilir; OLCULMEDI). Alternatifler (karar gerektirir):
+   (1) Tk'de stilize etme: yeni bagimlilik yok, yeniden yazma yok;
+       gorunum sinirli.
+   (2) Yerel web arayuzu (HTML/CSS) + pencere kabugu: taslaga en
+       yakin; yeni bagimlilik ve ikinci bir calisma zamani gerekir;
+       guvenlik yuzeyi artar (yerel sunucu/yetki).
+   (3) Qt tabanli arayuz: iyi grafik yetenegi; buyuk bagimlilik ve
+       kapsamli yeniden yazim.
+  Oneri: HudViewModel'i (Tk'den bagimsiz, test edilmis) KORUYUP
+  gorunumu degistirilebilir "renderer" yapmak; once Tk'de panel
+  yapisini ve veri kaynaklarini taslaga gore duzenlemek, sonra
+  gerekirse (2)'yi ayri bir deney olarak denemek. Her iki durumda da
+  onay/ACIL DURDUR/risk gorunurlugu taslakta YOK ve eklenmeli (taslak
+  guvenlik acisindan eksik: onay merkezi, risk rozetleri, taint
+  gostergesi, butce gostergesi, kill switch yok).
+  Not: Bu analiz "HUD'u yeniden yazma" yonunde bir karar DEGILDIR;
+  yeniden yazim yapilmayacak, yalnizca secenekler listelendi.
+
+---------------------------------------------------------------------
+9. TEKNIK BORC VE BULGU LISTESI (oncelik sirasiyla)
+---------------------------------------------------------------------
+ P1  MCP surum sabitleme (tedarik zinciri) - bkz. 5.3 R1.
+ P2  Eski V1 .env/anahtar riski (R2) ve V1 arsivleme.
+ P3  Gercek cihaz dogrulamasi yapilmamis alanlar: Gemini Live, mikrofon,
+     hoparlor, cift alkis, HUD (Tk 9.0), cift monitor ekran analizi,
+     Creator araclarinin Gemini uzerinden cagrilmasi.
+ P4  Creator: vertical_cmd dar kaynakta cokuyor + SAR kusuru.
+ P5  Baslatici venv314'u kullanmiyor; paket kontrolu tzdata'yi gormez.
+ P6  pyrightconfig.json Linux yollari; basic mod 140 hata uretir.
+ P7  HUD: onay deneyimi bolunmus, secim kaybi, onizleme thread'i.
+ P8  main.py "tanri sinifi" (JarvisLive) ve cift arac kaydi:
+     21 yerlesik arac main.py'de, 50 ToolDef tools/'ta; eslesme
+     tests/test_dispatch_parity.py ile korunuyor [OKUNDU].
+ P9  Ruff: 233 bulgu, ruff.toml yok; davranis riskli kurallar.
+ P10 gitguard gecici klasor sizintisi; testlerin %TEMP artiklari.
+ P11 Model adlari (Live dahil) guncel mi dogrulanmadi.
+ P12 Olu kod: actions/health.py ve actions/tts.py (hicbir yerden
+     import edilmiyor; silinmedi).
+ P13 ffmpeg'e dayali diger Creator yollari (concat, ses ayirma,
+     kare) render edilmedi; YouTube OAuth/yukleme yalniz sahte HTTP
+     ile test edildi; Premiere/After Effects iceri aktarma yok.
+ P14 HKCU ANTHROPIC_AUTH_TOKEN yer tutucusu ve eski maskeli yedek
+     (bilerek acik).
+ P15 Izlenmeyen 3 belge ve eski HANDOFF.md icerigi guncel degil.
+
+---------------------------------------------------------------------
+10. HEDEF MIMARI: "YARI OTONOM" VE MODULER (yeniden yazmadan)
+---------------------------------------------------------------------
+Ilke: Mevcut katmanlari koru; tek gecit (ToolGateway), fail-closed
+politika, HUD-yalniz onay ve audit degismez temellerdir. Otonomi
+politika ile KADEMELENIR, modelin kendisine birakilmaz.
+
+10.1 Otonomi seviyeleri (oneri)
+ L0  Yalniz oneri: arac calistirmaz, plan gosterir.
+ L1  Okuma araclari otomatik; yazma/yuksek/critical onayli (BUGUNKU
+     varsayilan davranisa en yakin).
+ L2  Kullanicinin onayladigi "gorev paketi" icinde yazma araclari
+     otomatik; dis etkili ve high/critical her zaman onayli.
+ L3  Onceden onayli, sinirli, geri alinabilir rutinler (zamanlanmis
+     isler) - butce, kapsam ve iptal ile sinirli.
+ Her seviye: token butcesi, gorev/saat sinirlari, kill switch,
+ denetim kaydi, HUD'da gorunurluk.
+
+10.2 Moduler hedef
+ - "Yetenek paketi" (capability pack) sozlesmesi: her motor (local,
+   system, creator, dev + gelecek) kendi arac listesi, risk
+   siniflari ve kapsam bildirimiyle kaydolur; kayit tek yerde
+   (bugun iki yerde: main.py + tools/).
+ - Olay yolu: core/events zaten var; HUD ve audit ayni olaylari
+   dinlesin (yoklama yerine).
+ - Yapilandirma katmani: model adlari, butceler, bayraklar tek
+   dogrulanmis sema (bugun app_config + features + models parcali).
+ - Surdurulebilirlik: JarvisLive ve ui.py parcalanmasi, davranis
+   degistirmeden, testlerle korunarak.
+
+---------------------------------------------------------------------
+11. YOL HARITASI (fazlar, bagimliliklar, tamamlanma olcutleri)
+---------------------------------------------------------------------
+Faz A - Temel guvence (bagimsiz, kucuk, hemen)
+  A1 MCP surumlerini sabitle (onayla): serena v2.1.0, playwright
+     0.0.85, context7 4.6.0, desktop-commander kaldir/0.3.2.
+  A2 pyrightconfig.json Windows'a uygun hale getir + basic mod
+     (onceki oturumda onerilen JSON onay bekliyor).
+  A3 Baslaticiyi venv314'e bagla; paket kontrolune tzdata ekle;
+     KURULUM_TR.md/README_BASLAT_TR.md guncelle.
+  A4 Izlenmeyen 3 belgeyi sec: commit veya docs/ altina tasi;
+     HANDOFF.md'yi guncelle.
+  Olcut: temiz kurulum (yeni kullanici) + 235 test + baslaticiyla
+  acilis denemesi; geri alma: git etiketi/yedek.
+
+Faz B - Gercek cihaz dogrulamasi (A'ya bagli degil, kullanici
+  gerektirir)
+  B1 Elle test listesi: Tk 9.0 HUD acilisi, cift monitor, Gemini
+     Live baglantisi, mikrofon/hoparlor, cift alkis, Emergency Stop,
+     onay penceresi, analyze_screen(monitor_N), Creator araclari
+     (Gemini uzerinden).
+  B2 Model adlarinin canli dogrulamasi (kullanicinin API kotasi
+     ile, kullanici onayiyla).
+  Olcut: her madde "gecti/kaldi/not" ile kayit; basarisizlar Faz C
+  girdisi.
+
+Faz C - Hata duzeltmeleri (testle once)
+  C1 Creator vertical_cmd: dar kaynak + SAR, basarisiz test once.
+  C2 gitguard gecici klasor sizintisi (tek sefer olusturma/temizlik).
+  C3 HUD: secim koruma, animasyon iptali, onizleme thread'i.
+  C4 Ruff: ruff.toml (kural seti: ornegin E,F,B,S,UP) ve davranis
+     riskli bulgularin incelenmesi; toplu otomatik duzeltme YOK,
+     ayri, kucuk commit'ler.
+  C5 Pyright 140 hata: once ctypes kalibi, sonra Optional erisimler.
+  Olcut: yeni regresyon testleri, 235+ test yesil.
+
+Faz D - HUD v2 (yeniden yazmadan)
+  D1 Onay Merkezi (T2) ve Gorev zaman cizelgesi/Audit gorunumu (T3).
+  D2 Tasarim jetonlari + DPI/erisilebilirlik (T6, T7).
+  D3 ui.py bolme (davranis degismeden, adim adim).
+  Bagimlilik: B1 (gercek cihaz bilgisi), C3.
+  Olcut: view-model testleri + elle HUD kontrol listesi.
+
+Faz E - Yari otonomi
+  E1 Otonomi seviyeleri (L0-L3) politika katmaninda; varsayilan L1.
+  E2 Gorev paketi onayi (L2) ve zamanlanmis rutinler (L3) icin
+     butce/kapsam/iptal; hepsi audit'li.
+  E3 Gozlemlenebilirlik: maliyet, hata, onay istatistikleri HUD'da.
+  Bagimlilik: D1 (onay deneyimi), C-faz duzeltmeleri.
+  Olcut: politika matris testleri (her risk x seviye), kill switch
+  testi, butce asimi testi.
+
+Faz F - Kapsam genisletme (Faz 7 adayi)
+  Adaylar: gercek Creator uctan uca (concat/ses ayirma/altyazi),
+  Premiere/After Effects dogrulamasi, YouTube hesabiyla sinirli
+  gercek deneme (kullanici OAuth istemcisi ile), Dev motorunda
+  gercek proje akisi. Her biri onceden yazili kabul olcutleriyle.
+  NOT: Faz 7 kapsami henuz kullanici tarafindan tanimlanmadi.
+
+Onerilen sira: A -> (B paralel) -> C -> D -> E -> F.
+
+---------------------------------------------------------------------
+12. ACIK SORULAR VE KARAR BEKLEYENLER
+---------------------------------------------------------------------
+ 1. Talimatin kesilen bolumleri: baska hangi ciktilar bekleniyor?
+ 2. Faz 7'nin kapsami ne olsun (Faz F adaylarindan hangisi)?
+ 3. pyrightconfig.json onerisi ve baslatici degisikligi onayi.
+ 4. MCP sabitleme onayi; Desktop Commander kalsin mi, kaldirilsin mi?
+ 5. V1 klasoru: arsivle/sil/anahtari iptal et?
+ 6. Izlenmeyen 3 .md dosyasi: commit mi, docs/ mu?
+ 7. HKCU ANTHROPIC_AUTH_TOKEN ve eski maskeli yedek ne zaman
+    temizlensin?
+ 8. Otonomi seviyesi L2/L3 icin istenen risk istahi.
+
+---------------------------------------------------------------------
+13. BU OTURUMDA YAPILAN TUM DEGISIKLIKLER (kayit)
+---------------------------------------------------------------------
+ Onceki asamalarda (kullanici onayiyla):
+  - Silindi: ~\.claude\settings.json.before-repair-20261111-160804.bak
+    (guncel anahtarin yedek kopyasi, 568 bayt).
+  - Olusturuldu: %LOCALAPPDATA%\JARVIS\venv314 (Python 3.14.7) ve
+    bagimliliklar (tzdata dahil).
+  - Kuruldu: FFmpeg/FFprobe 9.0.2 (winget, kullanici kapsami).
+  - Degisti ve commit edildi: requirements.txt (+2 satir tzdata),
+    commit 084b748. Baska dosya commit'e girmedi.
+  - Gecici dosyalar (pyright/probe/render testi) silindi.
+ Bu analiz asamasinda:
+  - Kaynak kod, yapilandirma, paket, git degisikligi YOK.
+  - Yalnizca okuma; tek yazma: bu Analiz.txt.
+ Dokunulmayanlar: settings.json, API anahtarlari, HKCU degiskeni,
+  eski maskeli yedek, MCP yapilandirmasi, Python 3.12 ortami,
+  V1 projesi.
+
+=====================================================================
+SON
+=====================================================================

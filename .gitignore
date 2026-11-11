@@ -21,3 +21,6 @@ data/
 
 # Generated project-analysis reports
 reports/
+
+# S1-01: belge kopyaları (docs/reports) izlenir; üretilen analiz raporları (reports/) hâlâ ihmal edilir
+!docs/reports/
