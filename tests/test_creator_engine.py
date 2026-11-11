@@ -69,10 +69,11 @@ class VerticalRealFfmpegTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import shutil
-        cls.ffmpeg = media.find_ffmpeg() or shutil.which("ffmpeg")
-        cls.ffprobe = shutil.which("ffprobe")
-        if not cls.ffmpeg or not cls.ffprobe:
+        ffmpeg = media.find_ffmpeg() or shutil.which("ffmpeg")
+        ffprobe = shutil.which("ffprobe")
+        if not ffmpeg or not ffprobe:
             raise unittest.SkipTest("ffmpeg/ffprobe yok: gerçek render NOT VERIFIED")
+        cls.ffmpeg, cls.ffprobe = str(ffmpeg), str(ffprobe)
 
     def _make_src(self, tmp, w, h):
         import subprocess

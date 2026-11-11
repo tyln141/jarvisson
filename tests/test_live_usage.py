@@ -98,6 +98,7 @@ class G2FakeObjects(LedgerCase):
                                 thoughts_token_count=3.5, tool_use_prompt_token_count=None,
                                 cached_content_token_count=8)
         snap = parse_usage(usage)
+        assert snap is not None
         self.assertEqual(snap["fields"], {"prompt_token_count": None, "response_token_count": None,
                                           "total_token_count": None, "thoughts_token_count": None,
                                           "tool_use_prompt_token_count": None,
@@ -111,6 +112,7 @@ class G2FakeObjects(LedgerCase):
 
     def test_total_is_never_derived(self):
         snap = parse_usage(SimpleNamespace(prompt_token_count=10, response_token_count=5))
+        assert snap is not None
         self.assertIsNone(snap["fields"]["total_token_count"])
 
 
@@ -219,6 +221,7 @@ class FlagAndModule(unittest.TestCase):
             live_usage.observe("c", SimpleNamespace(usage_metadata=SimpleNamespace(total_token_count=5)))
             live_usage.flush()
             latest = live_usage.latest_observation()
+            assert latest is not None
             self.assertEqual(latest["fields"]["total_token_count"], 5)
             live_usage.reset_for_tests()
 
@@ -259,9 +262,10 @@ class G6bReceiveLoopKeepsRunning(unittest.IsolatedAsyncioTestCase):
                     raise RuntimeError("boom")
 
             marker = SimpleNamespace(go_away=SimpleNamespace(time_left="1s"))
-            jl.session = FakeSession([response(usage_metadata=Boom()),
-                                      response(usage_metadata=SimpleNamespace(total_token_count=3)),
-                                      response(go_away=marker.go_away)])
+            jl.session = FakeSession([  # type: ignore[assignment]
+                response(usage_metadata=Boom()),
+                response(usage_metadata=SimpleNamespace(total_token_count=3)),
+                response(go_away=marker.go_away)])
             task = asyncio.create_task(jl._receive_audio())
             try:
                 for _ in range(200):
@@ -273,7 +277,9 @@ class G6bReceiveLoopKeepsRunning(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(asyncio.CancelledError):
                     await task
                 live_usage.flush()
-                self.assertEqual(live_usage.latest_observation()["fields"]["total_token_count"], 3)
+                latest = live_usage.latest_observation()
+                assert latest is not None
+                self.assertEqual(latest["fields"]["total_token_count"], 3)
                 self.assertTrue(reached, "döngü sonraki mesajlara ulaşmalı")
             finally:
                 live_usage.reset_for_tests()
