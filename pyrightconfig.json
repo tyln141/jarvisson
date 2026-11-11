@@ -1,13 +1,15 @@
 {
-    "typeCheckingMode": "off",
-    "venvPath": ".",
-    "venv": "venv",
-    "extraPaths": [
-        "venv/lib/python3.14/site-packages"
-    ],
-    "reportAttributeAccessIssue": "none",
-    "reportArgumentType": "none",
-    "reportMissingImports": "none",
-    "reportMissingModuleSource": "none",
-    "reportOptionalMemberAccess": "none"
+    "pythonVersion": "3.14",
+    "pythonPlatform": "Windows",
+    "typeCheckingMode": "basic",
+    "include": ["."],
+    "exclude": [
+        "**/__pycache__",
+        "**/venv*",
+        "**/.venv*",
+        "backups",
+        "reports",
+        "data",
+        "örnek hud"
+    ]
 }

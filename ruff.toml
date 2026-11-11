@@ -1,0 +1,6 @@
+# JARVIS V3 — Ruff yapılandırması (S1-02). Yalnızca ölçüm tabanı; toplu otomatik düzeltme yapılmaz.
+target-version = "py314"
+exclude = ["backups", "reports", "data", "venv*", ".venv*", "__pycache__", "örnek hud"]
+
+[lint]
+select = ["E", "F", "B", "S", "UP"]
