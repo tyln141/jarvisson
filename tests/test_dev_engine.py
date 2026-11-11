@@ -233,6 +233,29 @@ class ToolRegistrationTests(unittest.TestCase):
             self.assertTrue(dev_tools.dev_run({"command": "python -m unittest"}).startswith("Hata"))
             self.assertTrue(dev_tools.dev_patch({"patch": DIFF}).startswith("Hata"))
 
+    def test_nohooks_tempdir_is_removed_at_process_exit(self):
+        root = Path(__file__).resolve().parents[1]
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); "
+                "from engines.dev import gitguard; import os; "
+                "print(gitguard._hooks_dir()); print(gitguard._hooks_dir())")
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(root)], capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first, second = r.stdout.split()
+        self.assertEqual(first, second, "süreç başına tek klasör")
+        self.assertFalse(os.path.exists(first), "çıkışta temizlenmeli")
+
+    def test_import_alone_creates_no_tempdir(self):
+        root = Path(__file__).resolve().parents[1]
+        code = ("import sys, tempfile, glob, os; sys.path.insert(0, sys.argv[1]); "
+                "before = set(glob.glob(os.path.join(tempfile.gettempdir(), 'jarvis-nohooks-*'))); "
+                "from engines.dev import gitguard; "
+                "after = set(glob.glob(os.path.join(tempfile.gettempdir(), 'jarvis-nohooks-*'))); "
+                "print(len(after - before))")
+        r = subprocess.run([sys.executable, "-I", "-c", code, str(root)], capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual(r.stdout.strip(), "0", r.stderr)
+
     def test_self_modify_flag_defaults_off(self):
         from core import features
         self.assertFalse(features.is_enabled("dev_self_modify"))

@@ -3,10 +3,12 @@ no commits on protected branches, repo-supplied hooks disabled."""
 
 from __future__ import annotations
 
+import atexit
 import os
 import re
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 
 from actions.proc import ProcResult, run_cancellable
@@ -28,12 +30,23 @@ def _git() -> str:
     return exe
 
 
-_EMPTY_HOOKS = tempfile.mkdtemp(prefix="jarvis-nohooks-")
+_EMPTY_HOOKS: str | None = None
+_HOOKS_LOCK = threading.Lock()
+
+
+def _hooks_dir() -> str:
+    """Empty hooks dir: created lazily once per process, removed at interpreter exit."""
+    global _EMPTY_HOOKS
+    with _HOOKS_LOCK:
+        if _EMPTY_HOOKS is None or not os.path.isdir(_EMPTY_HOOKS):
+            _EMPTY_HOOKS = tempfile.mkdtemp(prefix="jarvis-nohooks-")
+            atexit.register(shutil.rmtree, _EMPTY_HOOKS, True)
+        return _EMPTY_HOOKS
 
 
 def _run(repo: Path, *args: str, timeout: float = 60) -> ProcResult:
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
-    argv = [_git(), "-c", f"core.hooksPath={_EMPTY_HOOKS}", "-c", "core.fsmonitor=false",
+    argv = [_git(), "-c", f"core.hooksPath={_hooks_dir()}", "-c", "core.fsmonitor=false",
             "-c", "protocol.ext.allow=never", "-C", str(repo), *args]
     return run_cancellable(argv, timeout=timeout, env=env)
 
