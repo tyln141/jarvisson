@@ -10,12 +10,18 @@ $env:JARVIS_GEMINI_API_KEY = "YENI_ANAHTARINIZ"
 
 Uygulamanın API ayar ekranından kaydettiğiniz anahtar Windows DPAPI ile proje klasörü dışındaki kullanıcı alanında saklanır. `config/api_keys.json` yalnızca şablondur.
 
-4. ZIP içindeki `BASLAT_JARVIS.bat` dosyasını çift tıklayın. İlk çalıştırmada Python sanal ortamını ve gerekli paketleri hazırlar; sonraki çalıştırmalarda doğrudan JARVIS'i açar. Python 3.11+ ve ilk kurulum için internet bağlantısı gerekir. Python 3.14'te PyAudioWPatch hazır wheel kullanılır.
+4. ZIP içindeki `BASLAT_JARVIS.bat` dosyasını çift tıklayın. İlk çalıştırmada Python sanal ortamını proje klasörünün **dışında** (`%LOCALAPPDATA%\JARVIS\venv314`) ve gerekli paketleri (`tzdata` dahil) hazırlar; sonraki çalıştırmalarda doğrudan JARVIS'i açar. Python 3.11+ ve ilk kurulum için internet bağlantısı gerekir. Python 3.14'te PyAudioWPatch hazır wheel kullanılır.
+
+Uygulamayı başlatmadan yalnızca ortamı denetlemek için (hiçbir şey oluşturmaz/kurmaz; çıkış kodu 0 = tamam):
+
+```powershell
+$env:JARVIS_LAUNCH_CHECK = "1"; .\BASLAT_JARVIS.bat
+```
 
 Elle çalıştırmak isterseniz:
 
 ```powershell
-venv\Scripts\activate.bat
+& "$env:LOCALAPPDATA\JARVIS\venv314\Scripts\Activate.ps1"
 python -m unittest discover -s tests -p "test*.py" -t . -v
 python main.py
 ```
