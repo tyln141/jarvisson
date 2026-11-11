@@ -147,9 +147,10 @@ class LLMClient:
             types.GenerateContentConfig(temperature=0.2)
         response = self._client.models.generate_content(model=model, contents=prompt, config=config)
         usage = getattr(response, "usage_metadata", None)
-        return (str(getattr(response, "text", "") or ""),
-                int(getattr(usage, "prompt_token_count", 0) or 0),
-                int(getattr(usage, "candidates_token_count", 0) or 0))
+        from .live_usage import planner_tokens
+
+        t_in, t_out = planner_tokens(usage)  # thoughts added to output only when the SDK reports them
+        return str(getattr(response, "text", "") or ""), t_in, t_out
 
     def generate(self, kind: str, prompt: str, *, task_id: str | None = None, complexity: int = 1,
                  system: str | None = None) -> str:

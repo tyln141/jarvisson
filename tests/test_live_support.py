@@ -44,7 +44,7 @@ class ReconnectPolicyTests(unittest.TestCase):
 
 def response(**kw):
     base = dict(tool_call=None, data=None, server_content=None, session_resumption_update=None,
-                go_away=None, tool_call_cancellation=None)
+                go_away=None, tool_call_cancellation=None, usage_metadata=None)
     base.update(kw)
     return SimpleNamespace(**base)
 

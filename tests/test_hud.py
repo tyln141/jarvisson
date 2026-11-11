@@ -51,6 +51,27 @@ class ViewModelTests(unittest.TestCase):
         self.assertEqual(status["approvals"], 1)
         self.assertIn(status["budget_level"], {"ok", "warn", "stop"})
 
+    def test_live_usage_status_unknown_and_not_in_budget(self):
+        from unittest.mock import patch
+
+        from core import live_usage
+        live_usage.reset_for_tests()
+        before = self.vm.status()
+        self.assertEqual(before["live_usage"]["state"], "gözlemleniyor")
+        self.assertIn("doğrulanmadı", before["live_usage"]["text"])
+        with patch.dict(os.environ, {"JARVIS_DATA_DIR": self.dir.name}):
+            live_usage.observe("c", SimpleNamespace(usage_metadata=SimpleNamespace(total_token_count=12345)))
+            live_usage.flush()
+            after = self.vm.status()
+        fields = after["live_usage"]["fields"]
+        self.assertEqual(fields["total_token_count"], 12345)
+        self.assertEqual(fields["prompt_token_count"], "bilinmiyor")
+        self.assertEqual((after["budget_ratio"], after["budget_level"]),
+                         (before["budget_ratio"], before["budget_level"]))
+        with patch.dict(os.environ, {"JARVIS_FEATURE_LIVE_USAGE": "0"}):
+            self.assertEqual(self.vm.status()["live_usage"]["state"], "kapalı")
+        live_usage.reset_for_tests()
+
     def test_project_memory_scoped_and_untrusted_marked(self):
         self.runtime.state["active_project"] = "demo"
         self.runtime.memory.put("project:demo", "stil", "turuncu", source="model")

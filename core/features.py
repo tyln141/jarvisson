@@ -16,7 +16,8 @@ DEFAULTS: dict[str, bool] = {
     "live_resumption": True,   # session resumption + context compression (auto-disabled if the server rejects them)
     "dev_self_modify": False,  # allow dev_patch to edit JARVIS's own source (off by default)
     "control_center": True,    # companion HUD window (left/right panels, workspace, bottom bar)
-    "async_tools": True,      # tool calls run in the background; set 0 for the old sequential behaviour
+    "live_usage": True,        # Live token observation ledger only (NOT counted against budgets); 0 disables
+    "async_tools": True,     # tool calls run in the background; set 0 for the old sequential behaviour
 }
 
 _FALSE = {"0", "false", "off", "no", "hayir", "hayır"}

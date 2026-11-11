@@ -48,6 +48,7 @@ from actions.project_tools import analyze_project, list_project_files, verify_pr
 from wakeup_listener import WakeGestureDetector
 from core.agent_core import AgentCore
 from core import features
+from core import live_usage
 from core import runtime as runtime_mod
 from core.cancel import run_with_cancel
 from core.dynamic_tools import discover as discover_tools, register_all as register_dynamic_tools
@@ -1289,6 +1290,8 @@ class JarvisLive:
         try:
             while True:
                 async for response in self.session.receive():
+                    # Observation only (never raises, never blocks); not part of any budget.
+                    live_usage.observe(getattr(self, "_usage_conn_id", None), response, self.ui.write_debug)
                     update = getattr(response, "session_resumption_update", None)
                     if update is not None and getattr(update, "resumable", False) and update.new_handle:
                         self._resume_handle = update.new_handle
@@ -1469,6 +1472,7 @@ class JarvisLive:
                         asyncio.TaskGroup() as tg,
                     ):
                         self.session        = session
+                        self._usage_conn_id = live_usage.new_connection_id()
                         self.audio_in_queue = asyncio.Queue()
                         self.out_queue      = asyncio.Queue(maxsize=10)
 
