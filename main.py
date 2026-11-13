@@ -644,6 +644,7 @@ class JarvisLive:
             models=get_app_config_value("models") or None,
         )
         self.runtime.tool_executor = self._run_tool_by_name
+        self.agent_core.task_manager.history = self.runtime.history
         runtime_mod.set_runtime(self.runtime)
         try:
             self.runtime.skills.scan()

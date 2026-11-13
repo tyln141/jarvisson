@@ -16,6 +16,7 @@ from .orchestrator import Orchestrator
 from .planner import Planner
 from .policy import PolicyEngine
 from .skills import SkillRegistry
+from .task_history import TaskHistory
 from .tool_registry import ToolRegistry
 
 
@@ -43,6 +44,7 @@ class Runtime:
     loop: asyncio.AbstractEventLoop | None = None
     tool_executor: Callable[[str, dict], Any] | None = None  # async (name, args) -> str
     state: dict = field(default_factory=lambda: {"active_project": "global"})
+    history: Any = None  # TaskHistory (persistent tool-task history), optional
 
     def run_tool_sync(self, name: str, args: dict, timeout: float = 300) -> str:
         """Called from job threads: run a tool through the full gateway on the Live loop."""
@@ -57,7 +59,9 @@ class Runtime:
 
     def close(self) -> None:
         self.jobs.shutdown()
-        for resource in (self.store, self.budget, self.memory):
+        for resource in (self.store, self.budget, self.memory, self.history):
+            if resource is None:
+                continue
             try:
                 resource.close()
             except Exception:
@@ -97,6 +101,7 @@ def build_runtime(registry: ToolRegistry, *, project_dir: Path, data_dir: Path |
     tool_risks = {n: registry.get(n).risk_level for n in registry.names()}
     skills = SkillRegistry(project_dir / "skills", data_dir / "skills_trust.json", tool_risks)
     runtime = Runtime(registry, bus, store, jobs, budget, llm, memory, skills, None, data_dir)  # type: ignore[arg-type]
+    runtime.history = TaskHistory(data_dir / "jarvis.db")
 
     policy = PolicyEngine(enforce=features.is_enabled("policy_enforce"))
 

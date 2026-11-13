@@ -36,7 +36,8 @@ class TaskRecord:
 
 
 class TaskManager:
-    def __init__(self, max_records: int = 200) -> None:
+    def __init__(self, max_records: int = 200, history: Any = None) -> None:
+        self.history = history  # optional TaskHistory; failures never reach the caller
         self._max_records = max(20, int(max_records))
         self._records: dict[str, TaskRecord] = {}
         self._order: list[str] = []
@@ -78,6 +79,15 @@ class TaskManager:
         with self._lock:
             return self._records.get(task_id)
 
+    def _persist(self, snapshot: dict[str, Any]) -> None:
+        history = self.history
+        if history is None:
+            return
+        try:
+            history.record(snapshot)
+        except Exception:  # history is best-effort; the ledger stays authoritative
+            pass
+
     def cancel_event(self, task_id: str) -> threading.Event:
         """Event a running tool can poll; set when the task is cancelled."""
         with self._lock:
@@ -109,7 +119,9 @@ class TaskManager:
             record.error = str(error or "")[:240]
             record.finished_at = time.time()
             self._cancel_hooks.pop(task_id, None)
-            return True
+            snapshot = asdict(record)
+        self._persist(snapshot)
+        return True
 
     def cancel(self, task_id: str, reason: str = "İptal edildi") -> bool:
         with self._lock:
@@ -121,6 +133,8 @@ class TaskManager:
             record.finished_at = time.time()
             self._cancel_events.setdefault(task_id, threading.Event()).set()
             hooks = self._cancel_hooks.pop(task_id, [])
+            snapshot = asdict(record)
+        self._persist(snapshot)
         for hook in hooks:
             self._run_hook(hook)
         return True

@@ -71,6 +71,8 @@ class Orchestrator:
         self.bus = bus or runner.bus
         self.max_parallel = max_parallel
         self.resource_limits = dict(DEFAULT_RESOURCE_LIMITS, **(resource_limits or {}))
+        self._gates: dict[str, threading.Event] = {}  # set = running, clear = paused
+        self._gates_lock = threading.Lock()
         runner.register_kind("goal", self._run_goal)
 
     # ── public task API ─────────────────────────────────────────────────────
@@ -94,7 +96,8 @@ class Orchestrator:
         plan = plan if isinstance(plan, list) else []
         done = done if isinstance(done, dict) else {}
         return {"id": job["id"], "goal": job["goal"], "status": job["status"],
-                "state": state_of_job(job).value, "progress": job.get("progress", 0.0),
+                "state": state_of_job(job).value, "paused": self.is_paused(job["id"]),
+                "progress": job.get("progress", 0.0),
                 "message": job.get("message", ""), "recoverable": is_recoverable(job),
                 "steps_done": len(done), "steps_total": len(plan)}
 
@@ -105,10 +108,50 @@ class Orchestrator:
     def recoverable(self) -> list[dict]:
         return [j for j in self.runner.store.list("interrupted") if j.get("kind") == "goal"]
 
-    def resume(self, job_id: str) -> bool:
-        """User-initiated. Only an interrupted goal job can be resumed (exactly once)."""
+    def _gate(self, job_id: str) -> threading.Event:
+        with self._gates_lock:
+            gate = self._gates.get(job_id)
+            if gate is None:
+                gate = self._gates[job_id] = threading.Event()
+                gate.set()
+            return gate
+
+    def is_paused(self, job_id: str) -> bool:
+        with self._gates_lock:
+            gate = self._gates.get(job_id)
+        return gate is not None and not gate.is_set()
+
+    def pause(self, job_id: str) -> bool:
+        """Hold a running goal before its next batch (steps already running finish)."""
         job = self._goal_job(job_id)
-        return bool(job and is_recoverable(job) and self.runner.resume(job_id))
+        if not job or job["status"] != "running":
+            return False
+        self._gate(job_id).clear()
+        return True
+
+    def resume(self, job_id: str) -> bool:
+        """User-initiated: un-pause a paused goal, or restart an interrupted one (once)."""
+        job = self._goal_job(job_id)
+        if not job:
+            return False
+        if job["status"] == "running":
+            if not self.is_paused(job_id):
+                return False
+            self._gate(job_id).set()
+            return True
+        return bool(is_recoverable(job) and self.runner.resume(job_id))
+
+    def stats(self) -> dict[str, int]:
+        counts = {"queued": 0, "running": 0, "paused": 0, "completed": 0, "failed": 0,
+                  "cancelled": 0, "interrupted": 0}
+        for job in self.runner.store.list(limit=500):
+            if job.get("kind") != "goal":
+                continue
+            status = job["status"]
+            counts[status] = counts.get(status, 0) + 1
+            if status == "running" and self.is_paused(job["id"]):
+                counts["paused"] += 1
+        return counts
 
     # ── internals ───────────────────────────────────────────────────────────
     def _context(self, goal: str) -> str:
@@ -137,6 +180,7 @@ class Orchestrator:
         state: dict[str, Any] = {"phase": TaskState.PENDING.value, "plan": [], "done": done,
                                  "inflight": [], "replans": int(saved.get("replans") or 0)}
         lock = threading.Lock()
+        gate = self._gate(ctx.id)
 
         def save() -> None:
             with lock:
@@ -185,10 +229,13 @@ class Orchestrator:
             result = executor.run(
                 plan, should_stop=ctx.cancel.is_set,
                 progress=lambda msg, frac: ctx.progress(msg, 0.05 + 0.9 * frac),
-                completed=done, on_event=on_event, on_replan=on_replan)
+                completed=done, on_event=on_event, on_replan=on_replan, pause_gate=gate)
         except BaseException:
             life.try_transition(TaskState.CANCELLED if ctx.cancel.is_set() else TaskState.FAILED)
             raise
+        finally:
+            with self._gates_lock:
+                self._gates.pop(ctx.id, None)
 
         self._remember(ctx, result.summary)
         if ctx.cancel.is_set():

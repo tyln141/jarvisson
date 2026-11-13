@@ -148,7 +148,8 @@ class Executor:
             progress: Callable[[str, float], None] | None = None,
             completed: dict[str, str] | None = None,
             on_event: EventHook | None = None,
-            on_replan: Callable[[Plan], None] | None = None) -> ExecutionResult:
+            on_replan: Callable[[Plan], None] | None = None,
+            pause_gate: threading.Event | None = None) -> ExecutionResult:
         result = ExecutionResult(ok=False)
         done: dict[str, str] = dict(completed or {})
         failed: set[str] = set()
@@ -170,6 +171,10 @@ class Executor:
         while True:
             if should_stop():
                 return finish("İptal edildi.")
+            while pause_gate is not None and not pause_gate.is_set():
+                if should_stop():  # cancel always wins over pause
+                    return finish("İptal edildi.")
+                pause_gate.wait(0.05)
             ready = plan.ready(set(done), set(done) | failed)
             if not ready:
                 break
