@@ -281,7 +281,8 @@ class ControlCenter:
 
     def _approve_skill(self) -> None:
         name = self._selected_skill()
-        if name and messagebox.askyesno("Skill onayı", f"'{name}' skill'i onaylansın mı?\n"
+        if name and messagebox.askyesno("Skill onayı", f"'{name}' skill'i onaylansın mı?\n\n"
+                                           f"{self.vm.skill_report(name)}\n\n"
                                            "İçeriği (SKILL.md) yalnızca yönerge olarak kullanılır; kod çalıştırmaz.",
                                            default="no", parent=self.win):
             self.vm.approve_skill(name)

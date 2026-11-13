@@ -210,6 +210,17 @@ class HudViewModel:
         return [{"name": s.name, "state": s.state, "description": s.description, "warnings": list(s.warnings),
                  "errors": list(s.errors)} for s in self.runtime.skills.scan()]
 
+    def skill_report(self, name: str) -> str:
+        """Static security analysis shown in the approval dialog (read-only)."""
+        from core.skill_install import analyze
+        info = next((s for s in self.runtime.skills.scan() if s.name == name), None)
+        if info is None:
+            return "Skill bulunamadı."
+        try:
+            return analyze(info.path, self.runtime.skills).render()
+        except Exception as exc:  # the dialog must still open
+            return f"Analiz yapılamadı ({type(exc).__name__})."
+
     def approve_skill(self, name: str) -> bool:
         return self.runtime.skills.approve(name)
 
