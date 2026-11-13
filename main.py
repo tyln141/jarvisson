@@ -1272,8 +1272,35 @@ class JarvisLive:
             rate=SEND_SAMPLE_RATE, input=True,
             frames_per_buffer=CHUNK_SIZE,
         )
+        released = False       # Pause: device stopped, nothing is read or analysed
+        release_failed = False
         try:
             while True:
+                if self._paused and not release_failed and features.is_enabled(
+                        "mic_release_on_pause"):
+                    if not released:
+                        try:
+                            await asyncio.to_thread(stream.stop_stream)
+                            released = True
+                            self.ui.write_log(
+                                "SYS: Mikrofon cihazı serbest bırakıldı "
+                                "(duraklatıldı; çift alkış algılaması da durdu).")
+                        except Exception as exc:
+                            release_failed = True  # keep the old behaviour, try once
+                            print(f"[JARVIS] Mikrofon serbest bırakılamadı: "
+                                  f"{type(exc).__name__}")
+                            self.ui.write_log(
+                                "SYS: Mikrofon cihazı serbest bırakılamadı; ses "
+                                "yine de Gemini'ye gönderilmiyor.")
+                    if released:
+                        await asyncio.sleep(0.1)
+                        continue
+                elif released:
+                    # Resume. A failure here ends the task: the session restarts
+                    # and reopens the microphone from scratch.
+                    await asyncio.to_thread(stream.start_stream)
+                    released = False
+                    self.ui.write_log("SYS: Mikrofon cihazı yeniden açıldı.")
                 data = await asyncio.to_thread(
                     stream.read, CHUNK_SIZE, exception_on_overflow=False)
                 self._wake_detector.feed(data)

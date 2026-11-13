@@ -1199,9 +1199,11 @@ class JarvisUI:
         self.muted = not self.muted
         self._draw_mute_button()
         if self.muted:
-            self.write_log("SYS: Mikrofon kapatıldı.")
+            self.write_log(
+                "SYS: Mikrofon sessize alındı: ses Gemini'ye gönderilmiyor "
+                "(cihaz açık kalır; çift alkış algılaması sürer).")
         else:
-            self.write_log("SYS: Mikrofon açık.")
+            self.write_log("SYS: Mikrofon sesi yeniden Gemini'ye gönderiliyor.")
         self._sync_sound_state()
 
     # ── Orb tıklama = pause ──────────────────────────────────────────────────
@@ -1216,7 +1218,7 @@ class JarvisUI:
         self._draw_pause_button()
         if self.paused:
             self.set_state("PAUSED")
-            self.write_log("SYS: JARVIS duraklatıldı.")
+            self.write_log("SYS: JARVIS duraklatıldı: ses gönderilmiyor.")
         else:
             self.set_state("THINKING")
             self.write_log("SYS: JARVIS devam ediyor...")
