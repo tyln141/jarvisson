@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 
 PRIVACY = ("private", "unlisted", "public")
-PLATFORMS = ("youtube", "tiktok", "instagram", "x")
+PLATFORMS = ("youtube", "tiktok", "instagram", "x", "linkedin")
 
 
 class DraftError(ValueError):
