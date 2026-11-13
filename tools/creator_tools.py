@@ -14,6 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from core.dynamic_tools import ToolDef, object_schema
+from engines.desktop import fileguard
 from engines.creator import adobe, drafts as drafts_mod, fcpxml, highlights, media, thumbnails, youtube
 
 STR = {"type": "STRING"}
@@ -58,8 +59,12 @@ def video_cut(args: dict) -> str:
     if not ff:
         return "Hata: ffmpeg kurulu değil (winget install Gyan.FFmpeg ya da JARVIS_FFMPEG ayarla)."
     src, out = _in_ws(args["src"]), _in_ws(args["out"], must_exist=False)
+    fileguard.check_output_target(out, source=src)
+    started = time.time()
     result = media.run(media.cut_cmd(ff, src, float(args["start"]), float(args["end"]), out))
-    return f"Kesildi: {out}" if result.returncode == 0 else f"Hata: ffmpeg başarısız: {result.stderr[-300:]}"
+    if result.returncode != 0:
+        return f"Hata: ffmpeg başarısız: {result.stderr[-300:]}"
+    return f"Kesildi: {out}\n{fileguard.verify_export(out, started_at=started).report()}"
 
 
 @_safe
@@ -68,8 +73,12 @@ def video_to_vertical(args: dict) -> str:
     if not ff:
         return "Hata: ffmpeg kurulu değil."
     src, out = _in_ws(args["src"]), _in_ws(args["out"], must_exist=False)
+    fileguard.check_output_target(out, source=src)
+    started = time.time()
     result = media.run(media.vertical_cmd(ff, src, out))
-    return f"9:16 video hazır: {out}" if result.returncode == 0 else f"Hata: ffmpeg başarısız: {result.stderr[-300:]}"
+    if result.returncode != 0:
+        return f"Hata: ffmpeg başarısız: {result.stderr[-300:]}"
+    return f"9:16 video hazır: {out}\n{fileguard.verify_export(out, started_at=started).report()}"
 
 
 @_safe
@@ -86,7 +95,11 @@ def find_highlights(args: dict) -> str:
 @_safe
 def make_thumbnail(args: dict) -> str:
     bg = _in_ws(args["background"]) if args.get("background") else None
-    return f"Kapak hazır: {thumbnails.make_thumbnail(args['title'], _in_ws(args['out'], must_exist=False), background=bg)}"
+    out = _in_ws(args["out"], must_exist=False)
+    fileguard.check_output_target(out, source=bg)
+    started = time.time()
+    made = thumbnails.make_thumbnail(args["title"], out, background=bg)
+    return f"Kapak hazır: {made}\n{fileguard.verify_export(made, started_at=started).report()}"
 
 
 @_safe
