@@ -47,9 +47,22 @@ def cancel_task(args: dict) -> str:
     return "Görev iptal edildi." if ok else "Hata: Görev bulunamadı veya zaten bitti."
 
 
+def pause_task(args: dict) -> str:
+    ok = runtime.get().orchestrator.pause(str(args.get("job_id", "")))
+    return ("Görev duraklatıldı (çalışan adım biter, sonraki başlamaz)." if ok
+            else "Hata: Yalnızca çalışan bir hedef görevi duraklatılabilir.")
+
+
 def resume_task(args: dict) -> str:
-    ok = runtime.get().jobs.resume(str(args.get("job_id", "")))
-    return "Görev yeniden kuyruğa alındı." if ok else "Hata: Yalnızca 'interrupted' görev devam ettirilebilir."
+    rt = runtime.get()
+    job_id = str(args.get("job_id", ""))
+    job = rt.store.get(job_id)
+    if rt.orchestrator.resume(job_id):
+        return ("Duraklatılan görev devam ediyor." if job and job["status"] == "running"
+                else "Görev kaldığı yerden yeniden kuyruğa alındı.")
+    if job and job.get("kind") != "goal" and rt.jobs.resume(job_id):
+        return "Görev yeniden kuyruğa alındı."
+    return "Hata: Yalnızca duraklatılmış veya 'interrupted' görev devam ettirilebilir."
 
 
 def use_skill(args: dict) -> str:
@@ -94,7 +107,9 @@ TOOLS = [
             object_schema({"job_id": STR}, ["job_id"]), task_status, risk="read"),
     ToolDef("cancel_task", "Çalışan veya kuyruktaki arka plan görevini gerçekten iptal eder.",
             object_schema({"job_id": STR}, ["job_id"]), cancel_task, risk="write"),
-    ToolDef("resume_task", "Uygulama kapanınca yarım kalan (interrupted) görevi devam ettirir.",
+    ToolDef("pause_task", "Çalışan bir hedef görevini sonraki adımdan önce duraklatır.",
+            object_schema({"job_id": STR}, ["job_id"]), pause_task, risk="write"),
+    ToolDef("resume_task", "Duraklatılmış veya kapanışta yarım kalan (interrupted) görevi devam ettirir.",
             object_schema({"job_id": STR}, ["job_id"]), resume_task, risk="write"),
     ToolDef("use_skill", "Onaylı bir skill'in yönergelerini yükler.",
             object_schema({"name": STR}, ["name"]), use_skill, risk="read"),

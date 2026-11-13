@@ -8,6 +8,7 @@ from pathlib import Path
 
 from core import runtime as rt_module
 from core.dynamic_tools import discover, register_all
+from core.planner import Plan, Step
 from core.tool_registry import ToolRegistry
 
 
@@ -95,6 +96,41 @@ class OrchestrationEndToEndTests(unittest.TestCase):
         self.assertIn("doğrulanmamış", agent_tools.project_memory_search({"query": "thumbnail"}))
         agent_tools.set_active_project({"name": "baska"})
         self.assertIn("yok", agent_tools.project_memory_search({"query": "thumbnail"}))
+
+    def test_pause_and_resume_task_tools_drive_the_orchestrator(self):
+        from tools import agent_tools
+        gate = threading.Event()
+        calls = []
+
+        def slow(name, args, timeout=0):
+            calls.append(name)
+            gate.wait(3)
+            return "token ok"
+
+        two = Plan("g", [Step("budget_status"), Step("budget_status")])
+
+        class Fixed:
+            def plan(self, *_a):
+                return two
+
+            def replan(self, *_a):
+                raise AssertionError
+
+        orch = self.runtime.orchestrator
+        orch.run_tool = slow
+        orch.planner_factory = lambda _i: Fixed()
+        agent_tools.delegate_task({"goal": "iki adım bütçe"})
+        job_id = self.runtime.store.list()[0]["id"]
+        self.assertTrue(wait_for(lambda: len(calls) == 1))
+        self.assertIn("duraklatıldı", agent_tools.pause_task({"job_id": job_id}))
+        gate.set()
+        time.sleep(0.3)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("devam", agent_tools.resume_task({"job_id": job_id}))
+        self.assertTrue(wait_for(
+            lambda: (self.runtime.store.get(job_id) or {}).get("status") == "completed"))
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(agent_tools.pause_task({"job_id": "yok"}).startswith("Hata"))
 
     def test_short_goal_is_rejected(self):
         from tools import agent_tools
