@@ -677,18 +677,32 @@ class JarvisLive:
             self._restart_async.set()
 
     def _on_stop_command(self):
-        """Stop the current response without killing the application."""
-        self.agent_core.cancel_running_tools("Emergency Stop")
-        try:
-            self.runtime.jobs.cancel_all("Emergency Stop")
-        except Exception as exc:
-            self.ui.write_debug(f"jobs.cancel_all: {exc}", level="WARN")
-        self._stop_requested.set()
+        """Stop the current response without killing the application.
+
+        Idempotent and thread-safe. Every step runs even if an earlier one fails:
+        an emergency path must never stop half-way.
+        """
+        self._stop_requested.set()  # first: gates mic/audio immediately
+        steps = [
+            ("tools", lambda: self.agent_core.cancel_running_tools("Emergency Stop")),
+            ("jobs", lambda: self.runtime.jobs.cancel_all("Emergency Stop")),
+        ]
         loop = self._loop
         if loop and loop.is_running():
-            loop.call_soon_threadsafe(self._cancel_background_calls)
-            asyncio.run_coroutine_threadsafe(self._interrupt_audio(), loop)
-            loop.call_soon_threadsafe(self._request_session_restart)
+            steps += [
+                ("background", lambda: loop.call_soon_threadsafe(
+                    self._cancel_background_calls)),
+                ("audio", lambda: asyncio.run_coroutine_threadsafe(
+                    self._interrupt_audio(), loop)),
+                ("restart", lambda: loop.call_soon_threadsafe(
+                    self._request_session_restart)),
+            ]
+        for name, step in steps:
+            try:
+                step()
+            except Exception as exc:
+                self.ui.write_debug(f"Emergency Stop/{name}: {type(exc).__name__}",
+                                    level="WARN")
         self.ui.write_log("SYS: Emergency Stop — aktif ses ve görev akışı kesildi.")
         self.ui.set_state("THINKING")
 
@@ -1501,6 +1515,10 @@ class JarvisLive:
         self._shutdown_async = asyncio.Event()
         self._restart_async = asyncio.Event()
         backoff = Backoff()
+        if not self._paused:
+            # A stop pressed before the engine existed has nothing to restart, so
+            # nobody would clear the flag and the first session would stay muted.
+            self._stop_requested.clear()
 
         try:
             client = self._new_client()
@@ -1649,6 +1667,31 @@ def _open_control_center(ui: JarvisUI, jarvis, single_window: bool = False) -> N
             ui._shutdown()
 
 
+ENGINE_JOIN_TIMEOUT = 5.0
+
+
+def _run_engine(ui, jarvis) -> None:
+    """Run the Live engine here; a crash must not leave a silently dead app."""
+    try:
+        asyncio.run(jarvis.run())
+    except KeyboardInterrupt:
+        print("\n🔴 Kapatılıyor...")
+    except Exception as exc:
+        # Type only: the message may carry request details.
+        print(f"[JARVIS] Ses motoru beklenmedik şekilde durdu: {type(exc).__name__}")
+        ui.write_log("ERR: Ses motoru beklenmedik şekilde durdu. "
+                     "Pencereyi kapatıp uygulamayı yeniden başlatın.")
+        ui.set_state("ERROR")
+
+
+def _wait_for_engine(thread, timeout: float) -> bool:
+    """Join the engine thread for at most ``timeout`` s; True if it is finished."""
+    if thread is None:
+        return True
+    thread.join(timeout)
+    return not thread.is_alive()
+
+
 def main():
     if os.environ.get("TERM_PROGRAM") == "vscode":
         print("[JARVIS] VS Code icinden baslatildi.")
@@ -1674,14 +1717,15 @@ def main():
         jarvis_holder["instance"] = jarvis
         if single_window:
             ui._dispatch_ui(_open_control_center, ui, jarvis, True)
-        try:
-            asyncio.run(jarvis.run())
-        except KeyboardInterrupt:
-            print("\n🔴 Kapatılıyor...")
+        _run_engine(ui, jarvis)
 
-    threading.Thread(target=runner, daemon=True).start()
+    engine = threading.Thread(target=runner, daemon=True, name="JarvisEngine")
+    engine.start()
 
     ui.root.mainloop()
+    # Let run()'s finally block (runtime/audio close) finish before the process exits.
+    if not _wait_for_engine(engine, ENGINE_JOIN_TIMEOUT):
+        print("[JARVIS] Ses motoru kapanış süresinde bitmedi; zorla çıkılıyor.")
 
 
 if __name__ == "__main__":

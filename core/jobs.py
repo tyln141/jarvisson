@@ -261,6 +261,8 @@ class JobRunner:
 
     def shutdown(self) -> None:
         with self._lock:
+            if self._closed:
+                return  # second shutdown must not touch the already closed store
             self._closed = True
             for event in self._events.values():
                 event.set()
