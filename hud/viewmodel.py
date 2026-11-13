@@ -206,6 +206,55 @@ class HudViewModel:
         items = self.runtime.memory.list(self.runtime.active_scope(), limit)
         return [f"{i['key']}: {i['value']}" + ("" if i["trust"] == "trusted" else "  (doğrulanmamış)") for i in items]
 
+    # L2 mission grants ---------------------------------------------------------
+    @staticmethod
+    def autonomy() -> dict[str, Any]:
+        from core import policy as policy_mod
+        policy = policy_mod.default_policy()
+        return {"level": policy.autonomy, "strict_writes": policy.strict_writes,
+                "grants_enabled": policy.autonomy == "L2" and policy.strict_writes}
+
+    def grant_candidates(self, job_id: str) -> list[str]:
+        """`write` tools in the mission plan (the only kind a grant can ever cover)."""
+        detail = self.task_detail(job_id) or {}
+        names: list[str] = []
+        for step in detail.get("steps", []):
+            spec = self.runtime.registry.get(step.get("tool", ""))
+            if spec is not None and spec.risk_level == "write" and step["tool"] not in names:
+                names.append(step["tool"])
+        return names
+
+    def grant_issue(self, job_id: str, minutes: int = 30, max_calls: int = 20) -> dict[str, Any]:
+        """User action (HUD button after a confirmation dialog). Never reachable from the model."""
+        from core import grants as grants_mod
+        state = self.autonomy()
+        if not state["grants_enabled"]:
+            return {"ok": False, "message": "Görev paketi izni için otonomi L2 ve strict_writes açık olmalı "
+                                            f"(şu an {state['level']})."}
+        roots = [str(r) for r in self.workspace.roots()] if self.workspace else []
+        if not roots:
+            return {"ok": False, "message": "İzin paketi bir proje klasörüne bağlanmalı; önce proje bağlayın."}
+        tools = self.grant_candidates(job_id)
+        if not tools:
+            return {"ok": False, "message": "Planda izin paketine alınabilecek 'write' araç yok."}
+        try:
+            grant = grants_mod.shared().issue(job_id, tools, self.runtime.registry.get, minutes=minutes,
+                                              max_calls=max_calls, roots=roots)
+        except grants_mod.GrantError as exc:
+            return {"ok": False, "message": str(exc)}
+        return {"ok": True, "grant_id": grant.id, "message": grants_mod.shared().describe(grant)}
+
+    @staticmethod
+    def grants() -> list[dict[str, str]]:
+        from core import grants as grants_mod
+        book = grants_mod.shared()
+        return [{"id": g.id, "text": book.describe(g)} for g in book.active()]
+
+    @staticmethod
+    def grant_revoke(grant_id: str) -> bool:
+        from core import grants as grants_mod
+        return grants_mod.shared().revoke(grant_id, "kullanıcı")
+
     # memory panel -------------------------------------------------------------
     def _memory_scopes(self) -> list[str]:
         scopes = [self.runtime.active_scope(), "global"]

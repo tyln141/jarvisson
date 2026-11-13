@@ -111,6 +111,8 @@ class ToolGateway:
                     "Kullanıcı onaylamadı veya onay zaman aşımına uğradı; işlem yapılmadı."
                 )
 
+        if decision.grant_id:
+            self.audit.record("grant_used", tool=name, grant_id=decision.grant_id)
         if spec.taints_context:
             self._mark_tainted()
         task_id = self.task_manager.start(name, clean)
@@ -138,6 +140,11 @@ class ToolGateway:
 
     def cancel_running(self, reason: str = "Acil durdurma") -> int:
         self.broker.cancel_all()
+        book = getattr(self.policy, "grants", None)
+        if book is not None:
+            revoked = book.revoke_all(reason)
+            if revoked:
+                self.audit.record("grants_revoked", count=revoked, reason=reason)
         return self.task_manager.cancel_running(reason)
 
 

@@ -7,14 +7,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from . import features
 from .events import EventBus
 from .jobs import JobRunner, JobStore, default_data_dir
 from .memory_store import MemoryStore
 from .models import BudgetManager, LLMClient, ModelRouter
 from .orchestrator import Orchestrator
 from .planner import Planner
-from .policy import PolicyEngine
+from .policy import default_policy
 from .skills import SkillRegistry
 from .task_history import TaskHistory
 from .tool_registry import ToolRegistry
@@ -103,15 +102,18 @@ def build_runtime(registry: ToolRegistry, *, project_dir: Path, data_dir: Path |
     runtime = Runtime(registry, bus, store, jobs, budget, llm, memory, skills, None, data_dir)  # type: ignore[arg-type]
     runtime.history = TaskHistory(data_dir / "jarvis.db")
 
-    policy = PolicyEngine(enforce=features.is_enabled("policy_enforce"))
+    policy = default_policy()
 
     def needs_approval(tool: str, args: dict) -> bool:
         # Forecast only: the gateway still decides (taint, approvals) at call time.
-        return policy.evaluate(registry.get(tool), args).action != "allow"
+        return policy.evaluate(registry.get(tool), args, consume=False).action != "allow"
 
     def planner_factory(task_id: str) -> Planner:
         return Planner(registry, lambda prompt: llm.generate("plan", prompt, task_id=task_id),
                        approval_check=needs_approval, resource_of=resource_for_tool)
+
+    from . import grants as grants_mod
+    grants_mod.revoke_on_finish(bus, grants_mod.shared())
 
     runtime.orchestrator = Orchestrator(
         jobs, planner_factory, runtime.run_tool_sync, memory=memory, skills=skills,

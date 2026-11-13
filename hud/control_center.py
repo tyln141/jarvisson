@@ -162,7 +162,8 @@ class ControlCenter:
         self.step_label.pack(fill="x", padx=8, pady=4)
         buttons = tk.Frame(tasks_tab, bg=PANEL)
         buttons.pack(fill="x", padx=8, pady=(0, 8))
-        for text, cmd in (("Duraklat/Devam", self._pause_selected), ("İptal", self._cancel_selected)):
+        for text, cmd in (("Duraklat/Devam", self._pause_selected), ("İptal", self._cancel_selected),
+                          ("İzin paketi", self._grant_selected)):
             tk.Button(buttons, text=text, command=cmd, bg=EDGE, fg=TEXT, relief="flat") \
                 .pack(side="left", padx=(0, 6))
         self.task_box.bind("<<ListboxSelect>>", lambda _e: self._show_steps())
@@ -253,6 +254,27 @@ class ControlCenter:
         if job_id:
             self.vm.cancel(job_id)
             self._refresh()
+
+    def _grant_selected(self) -> None:
+        """L2: pre-approve the mission's covered `write` calls (30 dk, 20 çağrı, proje klasörü içinde)."""
+        job_id = self._selected_any_id()
+        if not job_id:
+            return
+        tools = self.vm.grant_candidates(job_id)
+        if not self.vm.autonomy()["grants_enabled"]:
+            messagebox.showinfo("İzin paketi", "Görev paketi izni yalnızca otonomi L2 ve strict_writes açıkken "
+                                "verilebilir.", parent=self.win)
+            return
+        if tools and messagebox.askyesno(
+                "İzin paketi", "Bu görev için şu 'write' araçlar 30 dk / 20 çağrı boyunca, yalnızca bağlı proje "
+                f"klasörlerinde onaysız çalışsın mı?\n\n{', '.join(tools)}\n\nYüksek riskli, kritik ve dış etkili "
+                "işlemler (silme, mesaj gönderme, yayın) her zaman ayrıca onay ister. Güvenilmeyen içerik "
+                "okunursa veya acil durdurulursa izin kalkar.", default="no", parent=self.win):
+            result = self.vm.grant_issue(job_id)
+            messagebox.showinfo("İzin paketi", result["message"], parent=self.win)
+            self._refresh()
+        elif not tools:
+            messagebox.showinfo("İzin paketi", "Planda izin paketine alınabilecek 'write' araç yok.", parent=self.win)
 
     def _pause_selected(self) -> None:
         """Toggle: pause a running goal, resume a paused or interrupted one."""

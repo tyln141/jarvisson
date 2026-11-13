@@ -1,6 +1,10 @@
 """Central permission policy: risk level + arguments + taint -> decision.
 
+Autonomy: L0 advisor (reads only, everything else denied), L1 supervised (default), L2 mission
+grants (``strict_writes`` + a user-issued grant pre-approves covered ``write`` calls).
+
 Rules (first match wins):
+0. L0 advisor     -> deny anything above ``read``.
 1. ``critical``  -> always confirm (never disabled by the rollback flag).
 2. policy disabled (rollback flag) -> allow.
 3. ``high``      -> confirm.
@@ -8,6 +12,7 @@ Rules (first match wins):
 5. ``write`` while the context is *tainted* (untrusted screen/web content was
    read since the last user turn) -> confirm.
 6. unknown risk string -> treated as ``write`` (fail-closed).
+6b. ``strict_writes`` (opt-in, plan-faithful L1): ``write`` -> confirm unless an L2 grant covers it.
 7. otherwise allow.
 
 Confirmation is a HUD action only.  A spoken "yes" is deliberately not an
@@ -29,6 +34,7 @@ class Decision:
     action: str  # "allow" | "confirm" | "deny"
     reason: str
     risk: str
+    grant_id: str = ""
 
 
 def _truthy(value: Any) -> bool:
@@ -46,12 +52,22 @@ def external_effect_reason(name: str, args: dict[str, Any]) -> str:
     return ""
 
 
-class PolicyEngine:
-    def __init__(self, *, enforce: bool = True) -> None:
-        self.enforce = enforce
+AUTONOMY_LEVELS = ("L0", "L1", "L2")
 
-    def evaluate(self, spec: ToolSpec, args: dict[str, Any], *, tainted: bool = False) -> Decision:
+
+class PolicyEngine:
+    def __init__(self, *, enforce: bool = True, autonomy: str = "L1", strict_writes: bool = False,
+                 grants: Any = None) -> None:
+        self.enforce = enforce
+        self.autonomy = autonomy if autonomy in AUTONOMY_LEVELS else "L1"
+        self.strict_writes = strict_writes
+        self.grants = grants  # GrantBook | None
+
+    def evaluate(self, spec: ToolSpec, args: dict[str, Any], *, tainted: bool = False,
+                 consume: bool = True) -> Decision:
         risk = spec.risk_level if spec.risk_level in RISK_ORDER else "write"
+        if self.autonomy == "L0" and risk != "read":
+            return Decision("deny", "Danışman modu (L0): araç çalıştırılmaz", risk)
         if risk == "critical":
             return Decision("confirm", "Kritik işlem", risk)
         if not self.enforce:
@@ -67,4 +83,24 @@ class PolicyEngine:
                 "Güvenilmeyen içerik (ekran/web) okunduktan sonra yazma işlemi",
                 risk,
             )
+        if risk == "write" and self.strict_writes:
+            grant = None
+            if self.autonomy == "L2" and self.grants is not None:
+                grant = self.grants.authorize(spec, args, tainted=tainted, consume=consume)
+            if grant is not None:
+                return Decision("allow", f"Görev paketi izni ({grant.id})", risk, grant.id)
+            return Decision("confirm", "Yazma işlemi onayı (gözetimli mod)", risk)
         return Decision("allow", "İzin verildi", risk)
+
+
+def default_policy() -> PolicyEngine:
+    """Production policy from feature flags / app config (the single construction point)."""
+    from . import features, grants
+    autonomy = "L1"
+    try:
+        from app_config import get_app_config_value
+        autonomy = str(get_app_config_value("autonomy") or "L1").upper()
+    except Exception:
+        pass
+    return PolicyEngine(enforce=features.is_enabled("policy_enforce"), autonomy=autonomy,
+                        strict_writes=features.is_enabled("strict_writes"), grants=grants.shared())

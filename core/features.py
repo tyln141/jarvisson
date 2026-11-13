@@ -14,6 +14,7 @@ DEFAULTS: dict[str, bool] = {
     "policy_enforce": True,
     "audit_log": True,
     "live_resumption": True,   # session resumption + context compression (auto-disabled if the server rejects them)
+    "strict_writes": False,    # plan-faithful L1: every write asks (L2 grants can pre-approve covered writes)
     "dev_self_modify": False,  # allow dev_patch to edit JARVIS's own source (off by default)
     "control_center": True,    # companion HUD window (left/right panels, workspace, bottom bar)
     "live_usage": True,        # Live token observation ledger only (NOT counted against budgets); 0 disables

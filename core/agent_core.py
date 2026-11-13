@@ -7,7 +7,7 @@ from typing import Any
 from . import features
 from .approvals import ApprovalBroker, Requester
 from .audit import AuditLog
-from .policy import PolicyEngine
+from .policy import PolicyEngine, default_policy
 from .task_manager import TaskManager
 from .tool_gateway import Admission, ToolGateway
 from .tool_registry import ToolRegistry
@@ -25,7 +25,7 @@ class AgentCore:
     ) -> None:
         self.task_manager = TaskManager()
         self.audit = audit or AuditLog(enabled=features.is_enabled("audit_log"))
-        self.policy = policy or PolicyEngine(enforce=features.is_enabled("policy_enforce"))
+        self.policy = policy or default_policy()
         self.broker = ApprovalBroker(approval_requester)
         self.gateway = ToolGateway(
             registry,
