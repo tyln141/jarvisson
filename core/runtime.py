@@ -7,14 +7,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from . import features
 from .events import EventBus
 from .jobs import JobRunner, JobStore, default_data_dir
 from .memory_store import MemoryStore
 from .models import BudgetManager, LLMClient, ModelRouter
 from .orchestrator import Orchestrator
 from .planner import Planner
+from .policy import PolicyEngine
 from .skills import SkillRegistry
 from .tool_registry import ToolRegistry
+
+
+ADOBE_HINTS = ("premiere", "photoshop", "after_effects", "illustrator", "adobe")
+
+
+def resource_for_tool(name: str) -> str:
+    """Scheduling resource class of a tool (Adobe apps are single-instance)."""
+    lowered = name.lower()
+    return "adobe" if any(hint in lowered for hint in ADOBE_HINTS) else "default"
 
 
 @dataclass
@@ -87,8 +98,15 @@ def build_runtime(registry: ToolRegistry, *, project_dir: Path, data_dir: Path |
     skills = SkillRegistry(project_dir / "skills", data_dir / "skills_trust.json", tool_risks)
     runtime = Runtime(registry, bus, store, jobs, budget, llm, memory, skills, None, data_dir)  # type: ignore[arg-type]
 
+    policy = PolicyEngine(enforce=features.is_enabled("policy_enforce"))
+
+    def needs_approval(tool: str, args: dict) -> bool:
+        # Forecast only: the gateway still decides (taint, approvals) at call time.
+        return policy.evaluate(registry.get(tool), args).action != "allow"
+
     def planner_factory(task_id: str) -> Planner:
-        return Planner(registry, lambda prompt: llm.generate("plan", prompt, task_id=task_id))
+        return Planner(registry, lambda prompt: llm.generate("plan", prompt, task_id=task_id),
+                       approval_check=needs_approval, resource_of=resource_for_tool)
 
     runtime.orchestrator = Orchestrator(
         jobs, planner_factory, runtime.run_tool_sync, memory=memory, skills=skills,

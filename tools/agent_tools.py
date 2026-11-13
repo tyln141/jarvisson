@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from core import runtime
+from core.lifecycle import state_of_job
 from core.dynamic_tools import ToolDef, object_schema
 
 STR = {"type": "STRING"}
@@ -14,7 +15,8 @@ NUM = {"type": "NUMBER"}
 def _fmt_job(job: dict) -> str:
     pct = int(float(job.get("progress") or 0) * 100)
     msg = f" — {job['message']}" if job.get("message") else ""
-    return f"{job['id']} [{job['status']} %{pct}] {job['goal'][:80]}{msg}"
+    state = f"/{state_of_job(job).value}" if job.get("kind") == "goal" else ""
+    return f"{job['id']} [{job['status']}{state} %{pct}] {job['goal'][:80]}{msg}"
 
 
 def delegate_task(args: dict) -> str:

@@ -26,6 +26,12 @@ from .events import EventBus
 from .redaction import redact
 
 TERMINAL = frozenset({"completed", "failed", "cancelled", "interrupted"})
+# Legal moves for set_status. "completed" needs a real run; a queued job can only start,
+# be cancelled, fail or be interrupted.
+ALLOWED_NEXT = {
+    "queued": frozenset({"running", "cancelled", "failed", "interrupted"}),
+    "running": frozenset({"completed", "failed", "cancelled", "interrupted"}),
+}
 DEFAULT_LIMITS = {"default": 4, "adobe": 1, "gpu": 1, "net": 4, "dev": 2}
 
 
@@ -87,6 +93,8 @@ class JobStore:
         with self._lock:
             row = self._db.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
             if not row or row["status"] in TERMINAL:
+                return False
+            if status not in ALLOWED_NEXT.get(row["status"], frozenset()):
                 return False
             return self._write(job_id, status, fields)
 
