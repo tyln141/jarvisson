@@ -206,6 +206,22 @@ class HudViewModel:
         items = self.runtime.memory.list(self.runtime.active_scope(), limit)
         return [f"{i['key']}: {i['value']}" + ("" if i["trust"] == "trusted" else "  (doğrulanmamış)") for i in items]
 
+    # external feed sources (approval is HUD-only) ------------------------------
+    @staticmethod
+    def feed_sources() -> list[dict[str, str]]:
+        from tools import feed_tools
+        return [{"url": url, "state": state} for url, state in feed_tools._sources().all().items()]
+
+    @staticmethod
+    def feed_approve(url: str) -> bool:
+        from tools import feed_tools
+        return feed_tools._sources().approve(url)
+
+    @staticmethod
+    def feed_remove(url: str) -> bool:
+        from tools import feed_tools
+        return feed_tools._sources().remove(url)
+
     # L3 routines (approval is HUD-only) --------------------------------------
     @staticmethod
     def routines() -> list[dict[str, Any]]:
