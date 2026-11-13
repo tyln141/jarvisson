@@ -7,9 +7,11 @@ programs lives in later, approval-gated tools.
 from __future__ import annotations
 
 import threading
+import time
 from functools import lru_cache
 
 from core.dynamic_tools import ToolDef, object_schema
+from engines.desktop import checks
 from engines.desktop.apps import CATEGORY_TR, AppRegistry
 from engines.desktop.control import Action, DesktopController, PyAutoGuiBackend, RunResult, real_launch
 
@@ -107,15 +109,42 @@ def desktop_launch_app(args: dict) -> str:
         return f"Hata: Başlatma başarısız ({type(exc).__name__})."
 
 
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _front_windows():
+    from engines.system.windows import list_windows
+    return list_windows()
+
+
+def _build_action(a: dict) -> Action:
+    """Turn declarative expect_title / verify_title / verify_file into checks."""
+    expect = str(a.get("expect_title", "")).strip()
+    verify = str(a.get("verify_title", "")).strip()
+    verify_file = str(a.get("verify_file", "")).strip()
+    after = None
+    if verify:
+        after = checks.title_check(_front_windows, verify, sleep=lambda s: _sleep(s))
+    elif verify_file:
+        after = checks.file_check(verify_file, sleep=lambda s: _sleep(s))
+    return Action(str(a.get("kind", "")), int(a.get("x", 0)), int(a.get("y", 0)), str(a.get("text", "")),
+                  tuple(str(k) for k in a.get("keys", []) or []), str(a.get("label", "")),
+                  expect=checks.title_check(_front_windows, expect, sleep=lambda s: _sleep(s)) if expect else None,
+                  verify=after)
+
+
 def desktop_act(args: dict) -> str:
     dry = args.get("dry_run", True) is not False
     raw = args.get("actions")
     if not isinstance(raw, list) or not raw:
         return "Hata: actions boş olamaz."
     try:
-        actions = [Action(str(a.get("kind", "")), int(a.get("x", 0)), int(a.get("y", 0)),
-                          str(a.get("text", "")), tuple(str(k) for k in a.get("keys", []) or []),
-                          str(a.get("label", ""))) for a in raw if isinstance(a, dict)]
+        items = [a for a in raw if isinstance(a, dict)]
+        if not dry and not (items and str(items[0].get("expect_title", "")).strip()):
+            return ("Hata: Gerçek çalıştırmada ilk eylemde expect_title (beklenen pencere başlığı) "
+                    "zorunlu; ekranın beklenen durumda olduğu doğrulanmadan giriş gönderilmez.")
+        actions = [_build_action(a) for a in items]
         monitor = args.get("monitor")
         _CANCEL.clear()
         return _report(_controller(dry).run(str(args.get("app", "")), actions,
@@ -148,11 +177,14 @@ TOOLS = [
             object_schema({"app": STR, "dry_run": BOOL}, ["app"]), desktop_launch_app, risk="high", timeout_s=30),
     ToolDef("desktop_act",
             "Kayıtlı bir programın ön plandaki penceresine tıklama/yazma/kısayol gönderir. actions: "
-            "{kind: click|type|hotkey, x, y, text, keys, label} listesi. Pencere/monitör her eylemden önce "
-            "doğrulanır; uyuşmazlıkta durur. Varsayılan dry_run=true. Gerçek giriş için dry_run=false (HUD onayı).",
+            "{kind: click|type|hotkey, x, y, text, keys, label, expect_title, verify_title, verify_file} "
+            "listesi. Pencere/monitör her eylemden önce doğrulanır; expect_title eylemden ÖNCE ön plan pencere "
+            "başlığında aranır, verify_title/verify_file eylemden SONRA sonucu doğrular; uyuşmazlıkta durur. "
+            "Varsayılan dry_run=true. Gerçek giriş için dry_run=false (HUD onayı) ve ilk eylemde expect_title şart.",
             object_schema({"app": STR, "monitor": INT, "dry_run": BOOL, "actions": {
                 "type": "ARRAY", "items": object_schema({
-                    "kind": STR, "x": INT, "y": INT, "text": STR, "label": STR,
+                    "kind": STR, "x": INT, "y": INT, "text": STR, "label": STR, "expect_title": STR,
+                    "verify_title": STR, "verify_file": STR,
                     "keys": {"type": "ARRAY", "items": STR}}, ["kind"])}}, ["app", "actions"]),
             desktop_act, risk="high", timeout_s=300),
     ToolDef("desktop_stop", "Çalışan masaüstü eylem dizisini sonraki eylemden önce iptal eder.",
