@@ -8,6 +8,7 @@ from pathlib import Path
 
 from core.dynamic_tools import ToolDef, object_schema
 from engines.dev import debug_loop, gitguard, patching, runner
+from engines.dev.mission import DevMission, MissionError
 from engines.system.files import FileGuardError
 
 STR = {"type": "STRING"}
@@ -35,7 +36,7 @@ def _safe(fn):
     def wrapper(args: dict) -> str:
         try:
             return fn(args)
-        except (patching.PatchError, gitguard.GitGuardError, runner.RunnerError, FileGuardError, ValueError) as exc:
+        except (patching.PatchError, gitguard.GitGuardError, runner.RunnerError, FileGuardError, MissionError, ValueError) as exc:
             return f"Hata: {exc}"
         except OSError as exc:
             return f"Hata: {exc.strerror or exc}"
@@ -115,6 +116,43 @@ def dev_debug_loop(args: dict) -> str:
     return report.text() + ("\nHer yama dev_patch_undo ile geri alınabilir." if report.patches_applied else "")
 
 
+_MISSION: DevMission | None = None
+
+
+def _mission() -> DevMission:
+    """One process-wide mission store; the applier follows the current workspace."""
+    global _MISSION
+    mission = _MISSION
+    if mission is None:
+        mission = _MISSION = DevMission(_applier(), lambda: runner.run("python -m unittest", Path(".")))
+    mission.applier = _applier()
+    return mission
+
+
+@_safe
+def dev_mission_propose(args: dict) -> str:
+    draft = _mission().propose(str(args.get("goal", "")), list(args.get("scope") or []), str(args.get("patch", "")))
+    return (draft.preview() + "\n\n" + draft.patch.strip()
+            + f"\n\nUygulamak için kullanıcı onayıyla dev_mission_apply(mission_id={draft.mission_id}, "
+              f"patch_hash={draft.patch_hash}) çağrılır; hiçbir dosya henüz değişmedi.")
+
+
+@_safe
+def dev_mission_apply(args: dict) -> str:
+    from core.cancel import current_cancel_event
+    mission = _mission()
+    root = _repo(str(args.get("path", ".")))
+    command = str(args.get("command", "python -m unittest"))
+    runner.build_argv(command)  # fail fast on a disallowed command
+    timeout = float(args.get("timeout", 180))
+    event = current_cancel_event()
+    mission.run_tests = lambda: runner.run(command, root, timeout)
+    mission.cancelled = lambda: bool(event and event.is_set())
+    report = mission.apply(str(args.get("mission_id", "")), str(args.get("patch_hash", "")),
+                           rollback_on_fail=args.get("rollback_on_fail", True) is not False)
+    return report.text()
+
+
 TOOLS = [
     ToolDef("dev_patch", "Çalışma alanındaki dosyalara unified diff uygular (hepsi-ya-hiç, yedekli, geri alınabilir). "
             "JARVIS'in kendi kaynağı varsayılan olarak yamalanamaz. dry_run=true yalnızca doğrular.",
@@ -131,4 +169,15 @@ TOOLS = [
     ToolDef("dev_debug_loop", "Sınırlı (en çok 5) test→düzelt→tekrar döngüsü; yamalar korumalı uygulanır ve geri alınabilir.",
             object_schema({"command": STR, "path": STR, "max_iterations": INT, "timeout": INT}), dev_debug_loop,
             risk="high", timeout_s=1800, taints=True),
+    ToolDef("dev_mission_propose",
+            "Test-güdümlü geliştirme görevi taslağı: hedef + kapsam (değiştirilebilecek dosyalar) + unified diff. "
+            "Yamayı kuru çalıştırmayla doğrular, DOSYA DEĞİŞTİRMEZ; diff önizlemesi ve sha256 özeti döndürür.",
+            object_schema({"goal": STR, "scope": ARR, "patch": STR}, ["goal", "scope", "patch"]),
+            dev_mission_propose, risk="read"),
+    ToolDef("dev_mission_apply",
+            "Onaylı görev taslağını uygular: önce baseline test, yama, sonra test; başarısızsa yamayı geri alır. "
+            "mission_id ve patch_hash dev_mission_propose çıktısından gelir (özet uyuşmazsa hiçbir şey uygulanmaz).",
+            object_schema({"mission_id": STR, "patch_hash": STR, "command": STR, "path": STR,
+                           "rollback_on_fail": BOOL, "timeout": INT}, ["mission_id", "patch_hash"]),
+            dev_mission_apply, risk="high", timeout_s=1800, taints=True),
 ]
