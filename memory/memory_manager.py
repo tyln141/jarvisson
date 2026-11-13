@@ -210,24 +210,41 @@ def _delete_memory_locked(category: str, key: str, match_text: str) -> str:
     return "Eslestigim bir hafiza kaydi bulamadim."
 
 
-def format_memory_for_prompt(memory: dict) -> str:
+PROMPT_PRIORITY = ("identity", "preferences", "projects", "notes")
+PROMPT_MAX_CHARS = 2500
+PROMPT_MAX_VALUE = 200
+
+
+def format_memory_for_prompt(memory: dict, max_chars: int = PROMPT_MAX_CHARS) -> str:
+    """Bounded, prioritised prompt block. Contacts never enter the prompt (only a count)."""
     if not memory:
         return ""
-    lines = ["[KULLANICI HAKKINDA BİLGİLER]"]
-    for category, items in memory.items():
+    header = "[KULLANICI HAKKINDA BİLGİLER]"
+    contacts = memory.get("whatsapp_contacts")
+    tail_lines = []
+    if isinstance(contacts, dict) and contacts:
+        tail_lines.append(f"  whatsapp_contacts: {len(contacts)} kişi kayıtlı (send_whatsapp_message ile ada göre aranır)")
+    categories = [c for c in PROMPT_PRIORITY if c in memory] + sorted(
+        c for c in memory if c not in PROMPT_PRIORITY and c != "whatsapp_contacts")
+    rows: list[str] = []
+    for category in categories:
+        items = memory[category]
         if isinstance(items, dict):
             for key, val in items.items():
-                if category == "whatsapp_contacts" and isinstance(val, dict):
-                    display_name = val.get("display_name", key)
-                    value = val.get("value", "")
-                    aliases = val.get("aliases", [])
-                    alias_str = ""
-                    if isinstance(aliases, list) and aliases:
-                        alias_str = f" aliases={', '.join(str(a) for a in aliases)}"
-                    lines.append(f"  {category}/{display_name}: {value}{alias_str}")
-                else:
-                    value = val.get("value", val) if isinstance(val, dict) else val
-                    lines.append(f"  {category}/{key}: {value}")
+                value = val.get("value", val) if isinstance(val, dict) else val
+                rows.append(f"  {category}/{key}: {str(value)[:PROMPT_MAX_VALUE]}")
         else:
-            lines.append(f"  {category}: {items}")
-    return "\n".join(lines)
+            rows.append(f"  {category}: {str(items)[:PROMPT_MAX_VALUE]}")
+    reserve = len(header) + sum(len(t) + 1 for t in tail_lines) + 60
+    lines, used = [], reserve
+    for row in rows:
+        if used + len(row) + 1 > max_chars:
+            break
+        lines.append(row)
+        used += len(row) + 1
+    omitted = len(rows) - len(lines)
+    out = [header, *lines]
+    if omitted:
+        out.append(f"  … {omitted} kayıt daha (bağlama sığmadı; save/search araçlarıyla erişilir)")
+    out += tail_lines
+    return "\n".join(out)

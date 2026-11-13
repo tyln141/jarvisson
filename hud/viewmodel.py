@@ -206,6 +206,33 @@ class HudViewModel:
         items = self.runtime.memory.list(self.runtime.active_scope(), limit)
         return [f"{i['key']}: {i['value']}" + ("" if i["trust"] == "trusted" else "  (doğrulanmamış)") for i in items]
 
+    # memory panel -------------------------------------------------------------
+    def _memory_scopes(self) -> list[str]:
+        scopes = [self.runtime.active_scope(), "global"]
+        return list(dict.fromkeys(scopes))
+
+    @staticmethod
+    def _memory_row(row: dict) -> dict:
+        return {"scope": row["scope"], "key": row["key"], "value": row["value"], "kind": row.get("kind", ""),
+                "trusted": row.get("trust") == "trusted", "expires": row.get("ttl")}
+
+    def memory_items(self, query: str = "", limit: int = 30) -> list[dict]:
+        store, scopes = self.runtime.memory, self._memory_scopes()
+        if query.strip():
+            rows = store.search(query, tuple(scopes), limit)
+        else:
+            rows = [r for scope in scopes for r in store.list(scope, limit)][:limit]
+        return [self._memory_row(r) for r in rows]
+
+    def memory_pending(self, limit: int = 30) -> list[dict]:
+        return [self._memory_row(r) for r in self.runtime.memory.pending(self._memory_scopes(), limit)]
+
+    def memory_approve(self, scope: str, key: str) -> bool:
+        return scope in self._memory_scopes() and self.runtime.memory.promote(scope, key)
+
+    def memory_delete(self, scope: str, key: str) -> bool:
+        return scope in self._memory_scopes() and self.runtime.memory.delete(scope, key)
+
     def skills(self) -> list[dict]:
         return [{"name": s.name, "state": s.state, "description": s.description, "warnings": list(s.warnings),
                  "errors": list(s.errors)} for s in self.runtime.skills.scan()]

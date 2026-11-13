@@ -106,6 +106,13 @@ class ControlCenter:
         for text, cmd in (("Onayla", self._approve_skill), ("Engelle", self._block_skill)):
             tk.Button(row, text=text, command=cmd, bg=EDGE, fg=TEXT, relief="flat").pack(side="left", padx=(0, 6))
         sk.pack(fill="x", pady=3)
+        mem = self._frame(left, "Hafıza — onay bekleyen öğrenilenler")
+        self.mem_box = self._listbox(mem, 4)
+        mrow = tk.Frame(mem, bg=PANEL)
+        mrow.pack(fill="x", padx=8, pady=(0, 8))
+        for text, cmd in (("Onayla", self._approve_memory), ("Sil", self._delete_memory)):
+            tk.Button(mrow, text=text, command=cmd, bg=EDGE, fg=TEXT, relief="flat").pack(side="left", padx=(0, 6))
+        mem.pack(fill="x", pady=3)
         prow = tk.Frame(left, bg=BG)
         prow.pack(fill="x")
         for text, cmd in (("Projeyi etkinleştir", self._activate_selected_project),
@@ -288,6 +295,25 @@ class ControlCenter:
             self.vm.approve_skill(name)
             self._refresh()
 
+    def _selected_memory(self) -> dict | None:
+        sel = self.mem_box.curselection()
+        items = getattr(self, "_memory", [])
+        return items[sel[0]] if sel and sel[0] < len(items) else None
+
+    def _approve_memory(self) -> None:
+        item = self._selected_memory()
+        if item and messagebox.askyesno("Hafıza onayı", f"Güvenilir kayıt olarak saklansın mı?\n\n{item['value'][:300]}",
+                                        default="no", parent=self.win):
+            self.vm.memory_approve(item["scope"], item["key"])
+            self._refresh()
+
+    def _delete_memory(self) -> None:
+        item = self._selected_memory()
+        if item and messagebox.askyesno("Hafıza silme", f"Bu kayıt silinsin mi?\n\n{item['value'][:300]}",
+                                        default="no", parent=self.win):
+            self.vm.memory_delete(item["scope"], item["key"])
+            self._refresh()
+
     def _block_skill(self) -> None:
         name = self._selected_skill()
         if name:
@@ -380,6 +406,8 @@ class ControlCenter:
         proj = vm.projects()
         self._fill(self.proj_box, [f"Aktif proje: {proj['active']}"] + [f"📁 {w}" for w in proj["workspaces"]]
                    + vm.project_memory())
+        self._memory = vm.memory_pending()
+        self._fill(self.mem_box, [f"? {m['value'][:48]}" for m in self._memory] or ["(onay bekleyen kayıt yok)"])
         self._skills = vm.skills()
         self._fill(self.skill_box, [f"{s['name']} [{s['state']}]" + (" ⚠" if s["warnings"] else "") for s in self._skills])
         self._fill(self.appr_box, [f"⏳ {title}" for title, _d in vm.pending_approvals()] or ["(bekleyen onay yok)"])

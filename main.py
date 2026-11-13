@@ -648,7 +648,9 @@ class JarvisLive:
         runtime_mod.set_runtime(self.runtime)
         try:
             self.runtime.skills.scan()
-            self.runtime.memory.migrate_from_json(BASE_DIR / "memory" / "memory.json")
+            from core.jobs import default_data_dir
+            from core.memory_migration import migrate as migrate_legacy_memory
+            migrate_legacy_memory(self.runtime.memory, BASE_DIR / "memory" / "memory.json", default_data_dir())
             self.runtime.memory.purge_expired()
         except Exception as exc:
             print(f"[Runtime] Başlangıç taraması başarısız: {type(exc).__name__}: {exc}")

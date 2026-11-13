@@ -38,3 +38,14 @@ def redact(value: Any, *, max_str: int = 200, _depth: int = 0) -> Any:
     if value is None or isinstance(value, (bool, int, float)):
         return value
     return redact(str(value), max_str=max_str, _depth=_depth + 1)
+
+
+_SECRET_LINE = re.compile(
+    r"(?im)^(?P<head>[^\n]*?(?:api[_-]?key|token|secret|password|passwd|credential|private[_-]?key)"
+    r"[^=:\n]*[=:]\s*)(?P<value>\S[^\n]*)$")
+
+
+def mask_secrets(text: str) -> str:
+    """Mask secret-looking values inside free text (token shapes and ``KEY=value`` lines)."""
+    text = SECRET_VALUE_RE.sub(REDACTED, str(text))
+    return _SECRET_LINE.sub(lambda m: m.group("head") + REDACTED, text)

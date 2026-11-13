@@ -260,8 +260,9 @@ class Orchestrator:
         if not self.memory:
             return
         try:
+            from .redaction import mask_secrets
             self.memory.put(self.active_scope(), f"task/{ctx.id}",
-                            f"{ctx.goal[:120]} → {summary[:300]}",
+                            mask_secrets(f"{ctx.goal[:120]} → {summary[:300]}"),
                             kind="task", source="agent", ttl_days=30)
         except ValueError:
             pass

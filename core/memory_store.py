@@ -128,6 +128,27 @@ class MemoryStore:
             used += len(line) + 1
         return ("[İLGİLİ HAFIZA]\n" + "\n".join(lines)) if lines else ""
 
+    def pending(self, scopes, limit: int = 50) -> list[dict]:
+        """Agent/model-written task summaries and learnings waiting for the user's decision."""
+        scopes = list(scopes)
+        if not scopes:
+            return []
+        marks = ",".join("?" for _ in scopes)
+        with self._lock:
+            rows = self._db.execute(
+                f"SELECT * FROM mem WHERE scope IN ({marks}) AND trust='untrusted' AND kind IN ('task','learning')"
+                " AND (ttl IS NULL OR ttl>?) ORDER BY updated DESC LIMIT ?", (*scopes, time.time(), limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def promote(self, scope: str, key: str) -> bool:
+        """User approval: the entry becomes trusted and no longer expires."""
+        with self._lock:
+            cur = self._db.execute(
+                "UPDATE mem SET trust='trusted', source='user-approved', ttl=NULL, updated=? WHERE scope=? AND key=?",
+                (time.time(), scope, key))
+            self._db.commit()
+            return cur.rowcount > 0
+
     def migrate_from_json(self, json_path: Path) -> int:
         """Copy memory.json categories into the global scope. Non-destructive, idempotent."""
         try:

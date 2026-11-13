@@ -21,7 +21,7 @@ from pathlib import Path
 
 from .jobs import default_data_dir
 from .memory_store import MemoryStore
-from .redaction import REDACTED, SECRET_VALUE_RE
+from .redaction import mask_secrets
 
 SCOPE_RE = re.compile(r"^project:[\w .-]{1,60}$", re.UNICODE)
 INDEXED_SUFFIXES = {".md", ".txt", ".rst", ".py", ".json", ".toml", ".yaml", ".yml", ".ini", ".cfg", ".csv",
@@ -29,9 +29,6 @@ INDEXED_SUFFIXES = {".md", ".txt", ".rst", ".py", ".json", ".toml", ".yaml", ".y
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "env", ".vs", ".idea", "dist", "build", "site-packages"}
 DENIED_NAMES = {"secrets.json", "api_keys.json", "id_rsa", "id_ed25519", "credentials.json", "token.json"}
 DENIED_SUFFIXES = {".pem", ".key", ".pfx", ".p12", ".kdbx"}
-_SECRET_LINE = re.compile(
-    r"(?im)^(?P<head>[^\n]*?(?:api[_-]?key|token|secret|password|passwd|credential|private[_-]?key)"
-    r"[^=:\n]*[=:]\s*)(?P<value>\S[^\n]*)$")
 CHUNK_CHARS = 900
 MAX_FILE_BYTES = 1_000_000
 MAX_FILES = 2000
@@ -67,11 +64,6 @@ class Hit:
     file_hash: str
     stale: bool
     scope: str
-
-
-def mask_secrets(text: str) -> str:
-    text = SECRET_VALUE_RE.sub(REDACTED, text)
-    return _SECRET_LINE.sub(lambda m: m.group("head") + REDACTED, text)
 
 
 def _check_scope(scope: str) -> str:
