@@ -434,12 +434,18 @@ class SoundManager:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class JarvisUI:
-    def __init__(self):
+    def __init__(self, visual: bool = True):
+        """``visual=False`` is the single-window mode: this object keeps the Tk root
+        (hidden), the UI-thread queue, state, sound and callbacks, but builds no
+        Voice Core orb/canvas/widgets. The Control Center is the only visible window."""
         self.root = tk.Tk()
+        self._visual = bool(visual)
         self._ui_thread_id = threading.get_ident()
         self._ui_queue = queue.Queue()
         self._shutdown_requested = False
         self.root.title("J.A.R.V.I.S")
+        if not self._visual:
+            self.root.withdraw()
         self.root.update_idletasks()
 
         sw = self.root.winfo_screenwidth()
@@ -449,22 +455,24 @@ class JarvisUI:
         self.W = min(max(640, sw - margin_x), sw, W_TARGET)
         self.H = min(max(520, sh - margin_y), sh, H_TARGET)
         _geo = f"{self.W}x{self.H}+{(sw-self.W)//2}+{max(0, (sh-self.H)//2 - 8)}"
-        self.root.geometry(_geo)
-        self.root.minsize(min(self.W, sw), min(self.H, sh))
-        self.root.resizable(True, True)
         self.root.configure(bg=C_BG)
-        self.root.attributes('-topmost', True)
-        self.root.lift()
-        self.root.focus_force()
-        # macOS window manager bazen geometry'yi override eder, tekrar zorla.
-        for delay in (80, 220, 600, 1200):
-            self.root.after(delay, self._force_startup_size)
-        # Birkaç saniye sonra topmost'u kapat (normal davranış)
-        self.root.after(3000, lambda: self.root.attributes('-topmost', False))
+        if self._visual:
+            self.root.geometry(_geo)
+            self.root.minsize(min(self.W, sw), min(self.H, sh))
+            self.root.resizable(True, True)
+            self.root.attributes('-topmost', True)
+            self.root.lift()
+            self.root.focus_force()
+            # macOS window manager bazen geometry'yi override eder, tekrar zorla.
+            for delay in (80, 220, 600, 1200):
+                self.root.after(delay, self._force_startup_size)
+            # Birkaç saniye sonra topmost'u kapat (normal davranış)
+            self.root.after(3000, lambda: self.root.attributes('-topmost', False))
 
         self._window_geometry = _geo
         self._normal_size = (self.W, self.H)
-        self._fullscreen = True
+        self._fullscreen = self._visual
+        self._setup_window = None
 
         self._set_layout_metrics(self.W, self.H)
 
@@ -583,6 +591,22 @@ class JarvisUI:
             for _ in range(84)
         ]
 
+        if self._visual:
+            self._build_visual_surface()
+        else:
+            self._sfx_on = True
+
+        self._api_key_ready = has_gemini_api_key()
+        if not self._api_key_ready:
+            self._show_setup_ui()
+
+        self._effects_active = None
+        self._sync_sound_state()
+        self.root.protocol("WM_DELETE_WINDOW", self._shutdown)
+        self.root.after(25, self._drain_ui_queue)
+
+    def _build_visual_surface(self):
+        """Legacy Voice Core window: orb, chat log, input bar, buttons, settings."""
         # ── Canvas ───────────────────────────────────────────────────────────
         self.bg = tk.Canvas(self.root, width=self.W, height=self.H,
                             bg=C_BG, highlightthickness=0)
@@ -627,19 +651,11 @@ class JarvisUI:
         self.root.bind("<F11>",       lambda e: self._toggle_fullscreen())
         self.root.bind("<Control-f>", lambda e: self._toggle_fullscreen())
 
-        self._api_key_ready = has_gemini_api_key()
-        if not self._api_key_ready:
-            self._show_setup_ui()
-
-        self._effects_active = None
-        self._sync_sound_state()
         self.root.after(180, self._play_startup_sfx_once)
         self._kick_brief_refresh()
         self._build_social_bar()
         self.root.after(120, self._enter_fullscreen)
         self._animate()
-        self.root.protocol("WM_DELETE_WINDOW", self._shutdown)
-        self.root.after(25, self._drain_ui_queue)
 
     def _dispatch_ui(self, callback, *args, **kwargs):
         """Run Tk work on the main thread; workers only enqueue callbacks."""
@@ -1058,9 +1074,19 @@ class JarvisUI:
     def _open_api_settings(self):
         self._show_setup_ui(edit_mode=self._api_key_ready)
 
+    def _setup_window_closed(self):
+        """Closing the API form: shut down if no key was ever set, else just close."""
+        if self._api_key_ready:
+            self._close_setup_ui()
+        else:
+            self._shutdown()
+
     def _close_setup_ui(self):
         if self.setup_frame and self.setup_frame.winfo_exists():
             self.setup_frame.destroy()
+        window, self._setup_window = self._setup_window, None
+        if window is not None and window.winfo_exists():
+            window.destroy()
         self.setup_frame = None
         self.api_entry = None
         self.youtube_api_entry = None
@@ -1127,6 +1153,8 @@ class JarvisUI:
         self._draw_mute_button()
 
     def _draw_mute_button(self):
+        if not self._visual:
+            return
         c = self._mute_canvas
         bw = int(c["width"])
         bh = int(c["height"])
@@ -1150,6 +1178,8 @@ class JarvisUI:
         self._draw_pause_button()
 
     def _draw_pause_button(self):
+        if not self._visual:
+            return
         c = self._pause_canvas
         bw = int(c["width"])
         bh = int(c["height"])
@@ -1428,8 +1458,11 @@ class JarvisUI:
 
         top.update_idletasks()
         width, height = top.winfo_reqwidth(), top.winfo_reqheight()
-        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - width) // 2)
-        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - height) // 2)
+        anchor = self.root
+        if not self._visual:
+            anchor = self._single_window_target() or self.root
+        x = anchor.winfo_rootx() + max(0, (anchor.winfo_width() - width) // 2)
+        y = anchor.winfo_rooty() + max(0, (anchor.winfo_height() - height) // 2)
         top.geometry(f"+{x}+{y}")
         top.lift()
         top.focus_force()
@@ -1446,12 +1479,23 @@ class JarvisUI:
         """Çift alkışla tetiklenir — pencereyi öne getirir."""
         self._dispatch_ui(self._wake_up_now)
 
+    def _single_window_target(self):
+        """Visible window in single-window mode: Control Center, else the API form."""
+        center = getattr(self, "control_center", None)
+        return getattr(center, "win", None) or self._setup_window
+
     def _wake_up_now(self):
-        self.root.deiconify()
-        self.root.attributes("-topmost", True)
-        self.root.lift()
-        self.root.focus_force()
-        self.root.after(3000, lambda: self.root.attributes("-topmost", False))
+        window = self.root
+        if not self._visual:
+            window = self._single_window_target()
+            if window is None:
+                return
+        window.deiconify()
+        window.attributes("-topmost", True)
+        window.lift()
+        window.focus_force()
+        window.after(3000, lambda: window.winfo_exists()
+                     and window.attributes("-topmost", False))
 
     def focus_panel(self, section: str, duration_ms: int = 4200):
         section = (section or "").strip().lower()
@@ -1497,6 +1541,12 @@ class JarvisUI:
             self._error_hold_until = time.time() + 8.0
             self.set_state("ERROR")
             self.write_debug(text, level="ERROR")
+        if not self._visual:
+            # Single-window mode: Control Center renders the chat; no typing animation.
+            self.typing_queue.clear()
+            self.is_typing = False
+            self._start_typing()  # empty queue -> only the LISTENING/PAUSED reset
+            return
         if not self.is_typing:
             self._start_typing()
 
@@ -1667,7 +1717,7 @@ class JarvisUI:
         return lines or ["Sağlık özeti hazır değil."]
 
     def _kick_brief_refresh(self):
-        if self._brief_refresh_busy:
+        if self._brief_refresh_busy or not self._visual:
             return
         self._brief_refresh_busy = True
         threading.Thread(target=self._refresh_brief_cards, daemon=True).start()
@@ -2196,12 +2246,27 @@ class JarvisUI:
     def _show_setup_ui(self, edit_mode: bool = False):
         self._close_setup_ui()
 
-        self.setup_frame = tk.Frame(self.root, bg="#00080d",
-                                    highlightbackground=C_PRI,
-                                    highlightthickness=1)
         setup_w = min(760, max(560, int(self.W * 0.42)))
         setup_h = min(520, max(430, int(self.H * 0.44)))
-        self.setup_frame.place(relx=0.5, rely=0.5, anchor="center", width=setup_w, height=setup_h)
+        if self._visual:
+            self.setup_frame = tk.Frame(self.root, bg="#00080d",
+                                        highlightbackground=C_PRI,
+                                        highlightthickness=1)
+            self.setup_frame.place(relx=0.5, rely=0.5, anchor="center",
+                                   width=setup_w, height=setup_h)
+        else:
+            # Single-window mode: the hidden root cannot host the form; use a Toplevel.
+            top = tk.Toplevel(self.root)
+            top.title("JARVIS — API Ayarları")
+            top.configure(bg="#00080d")
+            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            top.geometry(f"{setup_w}x{setup_h}"
+                         f"+{(sw - setup_w) // 2}+{(sh - setup_h) // 2}")
+            top.protocol("WM_DELETE_WINDOW", self._setup_window_closed)
+            self._setup_window = top
+            self.setup_frame = tk.Frame(top, bg="#00080d",
+                                        highlightbackground=C_PRI, highlightthickness=1)
+            self.setup_frame.pack(fill="both", expand=True)
         self.setup_frame.pack_propagate(False)
 
         title = "◈ API AYARLARI" if edit_mode else "◈ İLK KURULUM GEREKLİ"

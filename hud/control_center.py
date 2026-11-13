@@ -35,8 +35,14 @@ def pick_monitor_geometry(monitors, width: int = 1280, height: int = 780, prefer
 
 class ControlCenter:
     def __init__(self, root: tk.Misc, vm: HudViewModel, *, on_command=None, on_stop=None, on_mute=None,
-                 on_pause=None, on_connect_project=None, monitors_provider=None) -> None:
+                 on_pause=None, on_connect_project=None, monitors_provider=None,
+                 on_close=None) -> None:
         self.vm = vm
+        # on_close: called instead of destroying the window, so closing the single
+        # visible window runs the app's controlled shutdown.
+        self.on_close = on_close
+        self._closing = False
+        self._anim_after = None
         self.on_command, self.on_stop, self.on_mute, self.on_pause = on_command, on_stop, on_mute, on_pause
         self.on_connect_project = on_connect_project
         self.monitors_provider = monitors_provider or (lambda: [])
@@ -282,9 +288,25 @@ class ControlCenter:
         if len(points) >= 4:
             c.create_line(*points, fill=colour, width=2, smooth=True)
         c.create_text(cx, h - 14, text=state, fill=colour, font=("Segoe UI Semibold", 10))
-        self.win.after(60, self._animate)
+        self._anim_after = self.win.after(60, self._animate)
 
     def close(self) -> None:
-        if self._after:
-            self.win.after_cancel(self._after)
+        """Window-close handler; with ``on_close`` set, delegates to app shutdown."""
+        if self._closing:
+            return
+        self._closing = True
+        for job in (self._after, self._anim_after):
+            if job:
+                try:
+                    self.win.after_cancel(job)
+                except tk.TclError:
+                    pass
+        self._after = self._anim_after = None
+        if self.on_close is not None:
+            try:
+                self.on_close()
+            except Exception as exc:
+                print(f"[HUD] Kapanış geri çağrısı başarısız: "
+                      f"{type(exc).__name__}: {exc}")
+            return
         self.win.destroy()

@@ -1560,7 +1560,7 @@ class JarvisLive:
                 pass
 
 
-def _open_control_center(ui: JarvisUI, jarvis) -> None:
+def _open_control_center(ui: JarvisUI, jarvis, single_window: bool = False) -> None:
     """Create the Control Center on the Tk thread and bind it to the Agent Core."""
     try:
         from engines.system.monitors import list_monitors
@@ -1580,18 +1580,27 @@ def _open_control_center(ui: JarvisUI, jarvis) -> None:
         center = ControlCenter(
             ui.root, vm, on_command=ui.on_text_command, on_stop=ui.on_stop_command,
             on_mute=ui._toggle_mute, on_pause=ui._toggle_pause, on_connect_project=connect,
-            monitors_provider=list_monitors)
+            monitors_provider=list_monitors,
+            # Closing the Control Center uses the same shutdown path as ESC/exit.
+            on_close=ui._shutdown if single_window else None)
         ui.__dict__.setdefault("log_listeners", []).append(center.add_chat)
         ui.control_center = center
     except Exception as exc:
         print(f"[HUD] Kontrol Merkezi açılamadı: {type(exc).__name__}: {exc}")
+        if single_window:
+            # No other window exists here; do not leave an invisible app running.
+            ui._shutdown()
 
 
 def main():
     if os.environ.get("TERM_PROGRAM") == "vscode":
         print("[JARVIS] VS Code icinden baslatildi.")
 
-    ui = JarvisUI()
+    # Single window: Control Center is the only visible window. The legacy Voice Core
+    # visual is not built; JarvisUI stays as the hidden Tk root / service layer.
+    # JARVIS_FEATURE_CONTROL_CENTER=0 restores the legacy window (rollback).
+    single_window = features.is_enabled("control_center")
+    ui = JarvisUI(visual=not single_window)
     jarvis_holder = {}
 
     def request_shutdown():
@@ -1606,8 +1615,8 @@ def main():
             return
         jarvis = JarvisLive(ui)
         jarvis_holder["instance"] = jarvis
-        if features.is_enabled("control_center"):
-            ui._dispatch_ui(_open_control_center, ui, jarvis)
+        if single_window:
+            ui._dispatch_ui(_open_control_center, ui, jarvis, True)
         try:
             asyncio.run(jarvis.run())
         except KeyboardInterrupt:
