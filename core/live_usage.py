@@ -250,9 +250,21 @@ class LiveUsageLedger:
             (ts, conn, *values, json.dumps(snap["details"], sort_keys=True) if snap["details"] else None))
         db.commit()
 
-    def flush(self) -> None:
-        if self._thread is not None:
+    def flush(self, timeout: float | None = None) -> bool:
+        """Wait for queued writes: True if drained, False on timeout (still queued)."""
+        if self._thread is None:
+            return True
+        if timeout is None:
             self._queue.join()
+            return True
+        deadline = time.monotonic() + timeout
+        with self._queue.all_tasks_done:
+            while self._queue.unfinished_tasks:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._queue.all_tasks_done.wait(remaining)
+        return True
 
     def close(self) -> None:
         if self._thread is not None:
@@ -318,9 +330,10 @@ def latest_observation() -> dict | None:
     return _LATEST
 
 
-def flush() -> None:
-    if _LEDGER is not None:
-        _LEDGER.flush()
+def flush(timeout: float | None = None) -> bool:
+    if _LEDGER is None:
+        return True
+    return _LEDGER.flush(timeout)
 
 
 def reset_for_tests() -> None:

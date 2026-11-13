@@ -80,6 +80,7 @@ CONTROL_TOKEN_RE = re.compile(r"<ctrl\d+>", re.IGNORECASE)
 
 # ── Model ───────────────────────────────────────────────────────────────────
 LIVE_MODEL = "models/gemini-2.5-flash-native-audio-latest"
+LIVE_USAGE_FLUSH_TIMEOUT_S = 2.0  # max wait for pending usage writes at shutdown
 
 # ── Audio ───────────────────────────────────────────────────────────────────
 FORMAT           = pyaudio.paInt16
@@ -767,7 +768,8 @@ class JarvisLive:
             self.ui.write_log(
                 f"ERR: Gemini Live tool yanıtı gönderilemedi — {type(exc).__name__}."
             )
-            self.ui.write_debug(f"send_tool_response: {exc}", level="ERROR")
+            self.ui.write_debug(
+                f"send_tool_response: {type(exc).__name__}", level="ERROR")
             self._request_session_restart()
         finally:
             self._call_task_ids.pop(fc.id, None)
@@ -837,7 +839,8 @@ class JarvisLive:
                 "ERR: Metin komutu Live oturumuna gönderilemedi — "
                 f"{type(exc).__name__}."
             )
-            self.ui.write_debug(f"send_client_content: {exc}", level="ERROR")
+            self.ui.write_debug(
+                f"send_client_content: {type(exc).__name__}", level="ERROR")
 
     async def _flush_pending_text(self) -> None:
         with self._pending_text_lock:
@@ -866,7 +869,8 @@ class JarvisLive:
                 await self.session.send_realtime_input(audio_stream_end=True)
             self.set_speaking(False)
         except Exception as exc:
-            self.ui.write_debug(f"audio interrupt: {exc}", level="WARN")
+            self.ui.write_debug(
+                f"audio interrupt: {type(exc).__name__}", level="WARN")
 
 
     def set_speaking(self, value: bool):
@@ -1328,7 +1332,7 @@ class JarvisLive:
                 ):
                     await self.out_queue.put({"data": data, "mime_type": "audio/pcm"})
         except Exception as e:
-            print(f"[JARVIS] ❌ Mikrofon: {e}")
+            print(f"[JARVIS] ❌ Mikrofon: {type(e).__name__}")
             raise
         finally:
             stream.close()
@@ -1464,13 +1468,13 @@ class JarvisLive:
                                 f"{type(exc).__name__}."
                             )
                             self.ui.write_debug(
-                                f"send_tool_response: {exc}", level="ERROR"
+                                f"send_tool_response: {type(exc).__name__}",
+                                level="ERROR"
                             )
                             raise
 
         except Exception as e:
-            print(f"[JARVIS] ❌ Alım: {e}")
-            traceback.print_exc()
+            print(f"[JARVIS] ❌ Alım: {type(e).__name__}")
             raise
 
     async def _play_audio(self):
@@ -1492,7 +1496,7 @@ class JarvisLive:
                 self.set_speaking(True)
                 await asyncio.to_thread(stream.write, chunk)
         except Exception as e:
-            print(f"[JARVIS] ❌ Ses: {e}")
+            print(f"[JARVIS] ❌ Ses: {type(e).__name__}")
             raise
         finally:
             self.set_speaking(False)
@@ -1582,8 +1586,8 @@ class JarvisLive:
                 except Exception as e:
                     if self._shutdown_requested.is_set():
                         break
-                    print(f"[JARVIS] ⚠️ {e}")
-                    traceback.print_exc()
+                    # Type only: server/exception text can hold project details.
+                    print(f"[JARVIS] ⚠️ {type(e).__name__}")
                     self.set_speaking(False)
                     self._cancel_background_calls()
                     kind = classify_error(e)
@@ -1628,9 +1632,13 @@ class JarvisLive:
             self.runtime.loop = None
             try:
                 live_usage.end_connection(getattr(self, "_usage_conn_id", None))
-                live_usage.flush()  # pending budget writes land before the store closes
-            except Exception:
-                pass
+                # Bounded and off the event loop: a stuck ledger must not hold shutdown.
+                # On timeout the remaining snapshots stay queued (daemon worker).
+                await asyncio.wait_for(
+                    asyncio.to_thread(live_usage.flush, LIVE_USAGE_FLUSH_TIMEOUT_S),
+                    LIVE_USAGE_FLUSH_TIMEOUT_S + 0.5)
+            except (Exception, asyncio.CancelledError):
+                pass  # cleanup must continue to runtime.close()
             try:
                 self.runtime.close()
                 runtime_mod.set_runtime(None)
