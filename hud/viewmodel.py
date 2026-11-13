@@ -206,6 +206,30 @@ class HudViewModel:
         items = self.runtime.memory.list(self.runtime.active_scope(), limit)
         return [f"{i['key']}: {i['value']}" + ("" if i["trust"] == "trusted" else "  (doğrulanmamış)") for i in items]
 
+    # L3 routines (approval is HUD-only) --------------------------------------
+    @staticmethod
+    def routines() -> list[dict[str, Any]]:
+        from core import routines as routines_mod
+        store = routines_mod.shared_store()
+        return [{"id": r.id, "name": r.name, "state": store.state_of(r.id), "every_minutes": r.every_minutes,
+                 "max_runs_per_day": r.max_runs_per_day, "tools": [s.tool for s in r.steps],
+                 "last_status": r.last_status} for r in store.list()]
+
+    @staticmethod
+    def routine_approve(routine_id: str) -> bool:
+        from core import routines as routines_mod
+        return routines_mod.shared_store().approve(routine_id)
+
+    @staticmethod
+    def routine_disable(routine_id: str) -> bool:
+        from core import routines as routines_mod
+        return routines_mod.shared_store().disable(routine_id)
+
+    @staticmethod
+    def routine_delete(routine_id: str) -> bool:
+        from core import routines as routines_mod
+        return routines_mod.shared_store().delete(routine_id)
+
     # L2 mission grants ---------------------------------------------------------
     @staticmethod
     def autonomy() -> dict[str, Any]:

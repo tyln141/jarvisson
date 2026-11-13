@@ -655,6 +655,19 @@ class JarvisLive:
         except Exception as exc:
             print(f"[Runtime] Başlangıç taraması başarısız: {type(exc).__name__}: {exc}")
         self.runtime.bus.subscribe("job.finished", self._on_job_finished)
+        if features.is_enabled("routines"):  # L3: only user-approved routines ever run; off by default
+            try:
+                from core import routines as routines_mod
+                scheduler = routines_mod.RoutineScheduler(
+                    routines_mod.shared_store(),
+                    lambda tool, args: self.runtime.run_tool_sync(tool, args, timeout=120),
+                    kill_switch=self._stop_requested.is_set,
+                    budget_ok=lambda: self.runtime.budget.status()["level"] not in ("warn", "stop"),
+                    spec_of=lambda name: self.runtime.registry.get(name),
+                    on_report=lambda report: self.ui.write_log(f"SYS: {report.text()}"))
+                routines_mod.start_background(scheduler, self._stop_requested)
+            except Exception as exc:
+                print(f"[Routines] Başlatılamadı: {type(exc).__name__}")
 
         self.ui.on_text_command  = self._on_text_command
         self.ui.on_pause_toggle  = self._on_pause_toggle

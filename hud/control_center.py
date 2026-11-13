@@ -113,6 +113,14 @@ class ControlCenter:
         for text, cmd in (("Onayla", self._approve_memory), ("Sil", self._delete_memory)):
             tk.Button(mrow, text=text, command=cmd, bg=EDGE, fg=TEXT, relief="flat").pack(side="left", padx=(0, 6))
         mem.pack(fill="x", pady=3)
+        rou = self._frame(left, "Rutinler (L3)")
+        self.routine_box = self._listbox(rou, 3)
+        rrow = tk.Frame(rou, bg=PANEL)
+        rrow.pack(fill="x", padx=8, pady=(0, 8))
+        for text, cmd in (("Onayla", self._approve_routine), ("Durdur", self._disable_routine),
+                          ("Sil", self._delete_routine)):
+            tk.Button(rrow, text=text, command=cmd, bg=EDGE, fg=TEXT, relief="flat").pack(side="left", padx=(0, 6))
+        rou.pack(fill="x", pady=3)
         prow = tk.Frame(left, bg=BG)
         prow.pack(fill="x")
         for text, cmd in (("Projeyi etkinleştir", self._activate_selected_project),
@@ -317,6 +325,34 @@ class ControlCenter:
             self.vm.approve_skill(name)
             self._refresh()
 
+    def _selected_routine(self) -> dict | None:
+        sel = self.routine_box.curselection()
+        items = getattr(self, "_routines", [])
+        return items[sel[0]] if sel and sel[0] < len(items) else None
+
+    def _approve_routine(self) -> None:
+        item = self._selected_routine()
+        if item and messagebox.askyesno(
+                "Rutin onayı", f"'{item['name']}' her {item['every_minutes']} dk, günde en çok "
+                f"{item['max_runs_per_day']} kez şu araçları gözetimsiz çalıştırsın mı?\n\n"
+                f"{', '.join(item['tools'])}\n\nYalnızca okuma ve geri alınabilir yazma araçları; "
+                "üç hatada kendiliğinden durur, acil durdurmada çalışmaz.", default="no", parent=self.win):
+            self.vm.routine_approve(item["id"])
+            self._refresh()
+
+    def _disable_routine(self) -> None:
+        item = self._selected_routine()
+        if item:
+            self.vm.routine_disable(item["id"])
+            self._refresh()
+
+    def _delete_routine(self) -> None:
+        item = self._selected_routine()
+        if item and messagebox.askyesno("Rutin silme", f"'{item['name']}' silinsin mi?", default="no",
+                                        parent=self.win):
+            self.vm.routine_delete(item["id"])
+            self._refresh()
+
     def _selected_memory(self) -> dict | None:
         sel = self.mem_box.curselection()
         items = getattr(self, "_memory", [])
@@ -428,6 +464,9 @@ class ControlCenter:
         proj = vm.projects()
         self._fill(self.proj_box, [f"Aktif proje: {proj['active']}"] + [f"📁 {w}" for w in proj["workspaces"]]
                    + vm.project_memory())
+        self._routines = vm.routines()
+        self._fill(self.routine_box, [f"{r['name']} [{r['state']}] her {r['every_minutes']} dk"
+                                      for r in self._routines] or ["(rutin yok)"])
         self._memory = vm.memory_pending()
         self._fill(self.mem_box, [f"? {m['value'][:48]}" for m in self._memory] or ["(onay bekleyen kayıt yok)"])
         self._skills = vm.skills()
