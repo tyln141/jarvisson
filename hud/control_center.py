@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import contextlib
 import math
+import os
 import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from .preview import PreviewController, describe_monitor, mss_grabber
 from .resources import format_resources
 from .viewmodel import HudViewModel, parse_drop_paths
 
@@ -38,7 +40,7 @@ def pick_monitor_geometry(monitors, width: int = 1280, height: int = 780, prefer
 class ControlCenter:
     def __init__(self, root: tk.Misc, vm: HudViewModel, *, on_command=None, on_stop=None, on_mute=None,
                  on_pause=None, on_connect_project=None, monitors_provider=None,
-                 on_close=None) -> None:
+                 on_close=None, preview=None) -> None:
         self.vm = vm
         # on_close: called instead of destroying the window, so closing the single
         # visible window runs the app's controlled shutdown.
@@ -48,6 +50,7 @@ class ControlCenter:
         self.on_command, self.on_stop, self.on_mute, self.on_pause = on_command, on_stop, on_mute, on_pause
         self.on_connect_project = on_connect_project
         self.monitors_provider = monitors_provider or (lambda: [])
+        self.preview_ctl = preview or PreviewController(self.monitors_provider, mss_grabber)
         self.win = tk.Toplevel(root)
         self.win.title("JARVIS — Kontrol Merkezi")
         self.win.configure(bg=BG)
@@ -103,6 +106,11 @@ class ControlCenter:
         for text, cmd in (("Onayla", self._approve_skill), ("Engelle", self._block_skill)):
             tk.Button(row, text=text, command=cmd, bg=EDGE, fg=TEXT, relief="flat").pack(side="left", padx=(0, 6))
         sk.pack(fill="x", pady=3)
+        prow = tk.Frame(left, bg=BG)
+        prow.pack(fill="x")
+        for text, cmd in (("Projeyi etkinleştir", self._activate_selected_project),
+                          ("Bağlantıyı kaldır", self._disconnect_selected_project)):
+            tk.Button(prow, text=text, command=cmd, bg=EDGE, fg=TEXT, relief="flat").pack(side="left", padx=(0, 6))
         # center: orb + workspace
         center = tk.Frame(win, bg=BG)
         center.grid(row=1, column=1, sticky="nsew", padx=5, pady=8)
@@ -117,8 +125,11 @@ class ControlCenter:
         tk.Label(ctl, text="Monitör:", bg=PANEL, fg=MUTED).pack(side="left")
         self.monitor_menu = ttk.Combobox(ctl, textvariable=self._monitor_choice, width=4, state="readonly", values=["1"])
         self.monitor_menu.pack(side="left", padx=6)
+        self.monitor_menu.bind("<<ComboboxSelected>>", lambda _e: self._on_monitor_change())
         tk.Checkbutton(ctl, text="Canlı önizleme (varsayılan kapalı)", variable=self._preview_on, bg=PANEL, fg=TEXT,
-                       selectcolor=BG, activebackground=PANEL).pack(side="left", padx=8)
+                       selectcolor=BG, activebackground=PANEL, command=self._toggle_preview).pack(side="left", padx=8)
+        tk.Button(ctl, text="Pencereyi bu monitöre taşı", command=self._move_to_choice, bg=EDGE, fg=TEXT,
+                  relief="flat").pack(side="left", padx=4)
         self.preview = tk.Label(ws, bg=BG, fg=MUTED, text="Önizleme kapalı. Etkinleştirirseniz seçili monitörün küçük "
                                 "bir görüntüsü yalnızca bu pencerede gösterilir; kaydedilmez, gönderilmez.")
         self.preview.pack(fill="both", expand=True, padx=8, pady=8)
@@ -169,6 +180,8 @@ class ControlCenter:
             tk.Button(bar, text=text, command=cmd or (lambda: None), bg=EDGE, fg=colour, relief="flat",
                       font=("Segoe UI Semibold", 9)).pack(side="left", padx=4, pady=10)
         self._enable_drop()
+        for sequence in ("<Key>", "<Button-1>"):
+            self.win.bind(sequence, lambda _e: self.preview_ctl.touch(), add="+")
 
     def _lbl_list(self, parent, title, height, width=30) -> tk.Listbox:
         frame = self._frame(parent, title)
@@ -282,8 +295,69 @@ class ControlCenter:
 
     def _connect_project(self) -> None:
         folder = filedialog.askdirectory(parent=self.win, title="Proje klasörünü seç")
-        if folder and self.on_connect_project:
+        if not folder:
+            return
+        if self.on_connect_project:
             self.add_chat(self.on_connect_project(folder))
+        else:
+            ok, message = self.vm.connect_workspace(folder)
+            self.add_chat(("SYS: " if ok else "SYS: Proje bağlanamadı: ") + message)
+
+    def _selected_workspace(self) -> str | None:
+        sel = self.proj_box.curselection()
+        row = self.proj_box.get(sel[0]) if sel else ""
+        return row[2:].strip() if row.startswith("📁 ") else None
+
+    def _activate_selected_project(self) -> None:
+        path = self._selected_workspace()
+        if path and not self.vm.activate_project(os.path.basename(path)):
+            self.add_chat("SYS: Proje etkinleştirilemedi (bağlı bir çalışma alanı seçin).")
+        self._refresh()
+
+    def _disconnect_selected_project(self) -> None:
+        path = self._selected_workspace()
+        if path and self.vm.disconnect_workspace(path):
+            self.add_chat("SYS: Çalışma alanı bağlantısı kaldırıldı (dosyalara dokunulmadı).")
+        self._refresh()
+
+    # ── monitors / preview ──────────────────────────────────────────────────
+    def _choice(self) -> int:
+        try:
+            return int(self._monitor_choice.get() or 1)
+        except ValueError:
+            return 1
+
+    def move_to_monitor(self, index: int) -> None:
+        target = next((m for m in self.monitors_provider() if m.index == int(index)), None)
+        if target is None:
+            self.add_chat(f"SYS: Monitör {index} bulunamadı.")
+            return
+        self.win.geometry(pick_monitor_geometry([target]))
+
+    def _move_to_choice(self) -> None:
+        self.move_to_monitor(self._choice())
+
+    def _toggle_preview(self) -> None:
+        """Checkbox handler: the controller is the single source of truth."""
+        if self._preview_on.get():
+            ok, message = self.preview_ctl.enable(self._choice())
+            if not ok:
+                self._preview_on.set(False)
+                self.preview.config(image="", text=message)
+        else:
+            self.preview_ctl.disable("Kullanıcı kapattı.")
+            self._clear_preview("Önizleme kapalı.")
+
+    def _on_monitor_change(self) -> None:
+        if self.preview_ctl.enabled:
+            ok, message = self.preview_ctl.enable(self._choice())
+            if not ok:
+                self._preview_on.set(False)
+                self._clear_preview(message)
+
+    def _clear_preview(self, text: str) -> None:
+        self._preview_img = None
+        self.preview.config(image="", text=text)
 
     def add_chat(self, text: str) -> None:
         self.vm.add_chat(text)
@@ -335,33 +409,37 @@ class ControlCenter:
             box.see("end")
 
     def _update_preview(self) -> None:
-        if not self._preview_on.get():
-            if self._preview_img is not None:
-                self._preview_img = None
-                self.preview.config(image="", text="Önizleme kapalı.")
+        ctl = self.preview_ctl
+        if not ctl.enabled:
+            if self._preview_on.get():  # the controller switched itself off (timeout, error...)
+                self._preview_on.set(False)
+                self._clear_preview(ctl.last_reason or "Önizleme kapalı.")
+            elif self._preview_img is not None:
+                self._clear_preview("Önizleme kapalı.")
+            return
+        frame = ctl.frame()
+        if frame is None:
+            self._preview_on.set(False)
+            self._clear_preview(ctl.last_reason or "Önizleme kapalı.")
             return
         try:
-            import mss
             from PIL import Image, ImageTk
-            mons = {m.index: m for m in self.monitors_provider()}
-            mon = mons.get(int(self._monitor_choice.get() or 1))
-            if mon is None:
-                return
-            with mss.mss() as sct:
-                shot = sct.grab({"left": mon.left, "top": mon.top, "width": mon.width, "height": mon.height})
-            image = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
-            image.thumbnail((max(200, self.preview.winfo_width() - 16), max(120, self.preview.winfo_height() - 16)))
+            size, pixels = frame
+            image = Image.frombytes("RGB", size, pixels, "raw", "BGRX")
+            image.thumbnail((max(200, self.preview.winfo_width() - 16),
+                             max(120, self.preview.winfo_height() - 16)))
             self._preview_img = ImageTk.PhotoImage(image)
             self.preview.config(image=self._preview_img, text="")
         except Exception as exc:
-            self.preview.config(image="", text=f"Önizleme alınamadı: {exc}")
+            ctl.disable(f"Önizleme gösterilemedi ({type(exc).__name__}); kapatıldı.")
             self._preview_on.set(False)
+            self._clear_preview(ctl.last_reason)
 
     def _tick(self) -> None:
         try:
             self._refresh()
         except Exception as exc:  # the HUD must never crash the assistant
-            self.status.config(text=f"HUD yenileme hatası: {type(exc).__name__}: {exc}", fg=RED)
+            self.status.config(text=f"HUD yenileme hatası: {type(exc).__name__}", fg=RED)
         self._after = self.win.after(REFRESH_MS, self._tick)
 
     # ── orb + voice wave ────────────────────────────────────────────────────
@@ -399,6 +477,7 @@ class ControlCenter:
                 except tk.TclError:
                     pass
         self._after = self._anim_after = None
+        self.preview_ctl.disable("Pencere kapandı.")
         with contextlib.suppress(Exception):
             self.vm.close()  # stops the resource sampler thread
         if self.on_close is not None:

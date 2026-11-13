@@ -177,6 +177,31 @@ class HudViewModel:
         roots = [str(r) for r in self.workspace.roots()] if self.workspace else []
         return {"active": self.runtime.state.get("active_project", "global"), "workspaces": roots}
 
+    def connect_workspace(self, folder: str) -> tuple[bool, str]:
+        if self.workspace is None:
+            return False, "Çalışma alanı yöneticisi yok."
+        try:
+            return True, f"Proje bağlandı: {self.workspace.add_root(folder)}"
+        except ValueError as exc:  # FileGuardError: missing folder, drive root, system folder
+            return False, str(exc)
+
+    def disconnect_workspace(self, path: str) -> bool:
+        if self.workspace is None:
+            return False
+        name = os.path.basename(os.path.realpath(path))
+        removed = self.workspace.remove_root(path)
+        if removed and self.runtime.state.get("active_project") == name:
+            self.runtime.state["active_project"] = "global"
+        return removed
+
+    def activate_project(self, name: str) -> bool:
+        """Only 'global' or the folder name of a connected workspace can be activated."""
+        known = {p.name for p in self.workspace.roots()} if self.workspace else set()
+        if name != "global" and name not in known:
+            return False
+        self.runtime.state["active_project"] = name
+        return True
+
     def project_memory(self, limit: int = 8) -> list[str]:
         items = self.runtime.memory.list(self.runtime.active_scope(), limit)
         return [f"{i['key']}: {i['value']}" + ("" if i["trust"] == "trusted" else "  (doğrulanmamış)") for i in items]
