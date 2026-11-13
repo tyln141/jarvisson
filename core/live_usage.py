@@ -3,8 +3,10 @@
 Scope is deliberately narrow:
 * Reads ``LiveServerMessage.usage_metadata`` defensively (installed google-genai 2.34.0 types).
 * Unknown values are ``None``/NULL, never 0; totals are never derived.
-* NOT wired into BudgetManager: whether Live values are cumulative or incremental is not
-  documented by the SDK and is unverified (S2-03 decides after a real, user-approved session).
+* BudgetManager counting (S2-03) is OFF unless ``JARVIS_LIVE_USAGE_MODE`` is set to
+  ``cumulative`` or ``incremental``: the SDK does not document which one Live
+  uses and it is NOT VERIFIED against a real session. Only prompt/response
+  (+thoughts) are charged, never total.
 * Never interrupts the voice session: no exception escapes ``observe``; writes happen on a
   background thread behind a bounded queue (oldest dropped and counted on overflow).
 """
@@ -12,6 +14,7 @@ Scope is deliberately narrow:
 from __future__ import annotations
 
 import json
+import os
 import queue
 import sqlite3
 import threading
@@ -82,9 +85,46 @@ def planner_tokens(usage: Any) -> tuple[int, int]:
         return 0, 0
 
 
+MODES = ("cumulative", "incremental")
+LIVE_MODEL_LABEL = "gemini-live"
+
+
+def budget_mode() -> str | None:
+    """How Live usage is counted against the budget; None = observe only (default).
+
+    ``JARVIS_LIVE_USAGE_MODE`` must name the semantics explicitly. They are NOT verified
+    against a real Live session, so nothing is assumed when it is unset or invalid."""
+    value = os.environ.get("JARVIS_LIVE_USAGE_MODE", "").strip().lower()
+    return value if value in MODES else None
+
+
+def _in_out(snap: dict) -> tuple[int | None, int | None]:
+    """(input, output); output = response (+ thoughts if known). No ``total``."""
+    fields = snap["fields"]
+    t_in = fields["prompt_token_count"]
+    resp, thoughts = fields["response_token_count"], fields["thoughts_token_count"]
+    if resp is None and thoughts is None:
+        return t_in, None
+    return t_in, (resp or 0) + (thoughts or 0)
+
+
+def _delta(prev: int | None, cur: int | None) -> tuple[int, int | None]:
+    """(tokens to add, new baseline) for a cumulative counter; a decrease is a reset."""
+    if cur is None:
+        return 0, prev
+    if prev is None or cur < prev:
+        return cur, cur
+    return cur - prev, cur
+
+
 class LiveUsageLedger:
-    def __init__(self, path: Path | str, max_queue: int = 256, autostart: bool = True) -> None:
+    def __init__(self, path: Path | str, max_queue: int = 256, autostart: bool = True,
+                 budget: Any = None,
+                 mode_getter: Callable[[], str | None] = budget_mode) -> None:
         self.path = Path(path)
+        self.budget = budget
+        self._mode_getter = mode_getter
+        self._baseline: dict[str, tuple[int | None, int | None]] = {}
         self.dropped = 0
         self.latest: dict | None = None
         self._queue: queue.Queue = queue.Queue(maxsize=max_queue)
@@ -101,7 +141,13 @@ class LiveUsageLedger:
     # producer (event-loop thread) -------------------------------------------
     def observe(self, connection_id: str | None, response: Any,
                 log: Callable[..., Any] | None = None) -> bool:
-        """True if a new snapshot was queued. Never raises."""
+        """True if a new snapshot was queued. Never raises.
+
+        Duplicate suppression compares only the previous snapshot of the connection.
+        With ``incremental`` semantics two genuinely equal consecutive reports are
+        indistinguishable from a re-sent one: the second is NOT counted (possible
+        undercount / data loss, chosen over double counting). Unverified vs real SDK.
+        """
         try:
             conn = connection_id or "unknown"
             self._report_error_once(conn, log)
@@ -114,10 +160,32 @@ class LiveUsageLedger:
                     return False
                 self._last = (conn, fingerprint)
                 self.latest = dict(snap, connection_id=conn, ts=time.time())
-            self._enqueue((time.time(), conn, snap))
+                add = self._budget_tokens(conn, snap)
+            self._enqueue((time.time(), conn, snap, add))
             return True
         except Exception:
             return False
+
+    def _budget_tokens(self, conn: str, snap: dict) -> tuple[int, int] | None:
+        """Tokens to add to the budget for this snapshot (caller holds the lock)."""
+        mode = self._mode_getter() if self.budget is not None else None
+        if mode not in MODES:
+            return None
+        t_in, t_out = _in_out(snap)
+        if mode == "incremental":
+            return t_in or 0, t_out or 0
+        prev_in, prev_out = self._baseline.get(conn, (None, None))
+        add_in, base_in = _delta(prev_in, t_in)
+        add_out, base_out = _delta(prev_out, t_out)
+        self._baseline[conn] = (base_in, base_out)
+        return add_in, add_out
+
+    def end_connection(self, connection_id: str | None) -> None:
+        """Session closed: drop the cumulative baseline (no cross-session diffs)."""
+        with self._lock:
+            self._baseline.pop(connection_id or "unknown", None)
+            if self._last[0] == (connection_id or "unknown"):
+                self._last = (None, None)
 
     def _enqueue(self, item: tuple) -> None:
         try:
@@ -168,7 +236,12 @@ class LiveUsageLedger:
         return self._db
 
     def _write(self, item: tuple) -> None:
-        ts, conn, snap = item
+        ts, conn, snap, add = item
+        if add and self.budget is not None and (add[0] or add[1]):
+            try:
+                self.budget.record(LIVE_MODEL_LABEL, None, add[0], add[1])
+            except Exception as exc:  # budget store closed/locked: keep ledger alive
+                self._error = type(exc).__name__
         db = self._open()
         values = [snap["fields"][name] for name in FIELDS]
         db.execute(
@@ -210,8 +283,18 @@ def _ledger() -> LiveUsageLedger:
         return _LEDGER
 
 
-def observe(connection_id: str | None, response: Any, log: Callable[..., Any] | None = None) -> bool:
-    """Single entry point used by the Live receive loop. Never raises, never blocks."""
+def end_connection(connection_id: str | None) -> None:
+    if _LEDGER is not None:
+        _LEDGER.end_connection(connection_id)
+
+
+def observe(connection_id: str | None, response: Any,
+            log: Callable[..., Any] | None = None, budget: Any = None) -> bool:
+    """Single entry point used by the Live receive loop. Never raises, never blocks.
+
+    ``budget`` (BudgetManager) is charged only if ``JARVIS_LIVE_USAGE_MODE`` is set.
+    In ``incremental`` mode an identical consecutive snapshot is dropped, which
+    can UNDERCOUNT genuine repeats (see ``LiveUsageLedger.observe``)."""
     global _LATEST
     try:
         from . import features
@@ -221,6 +304,8 @@ def observe(connection_id: str | None, response: Any, log: Callable[..., Any] | 
         if parse_usage(getattr(response, "usage_metadata", None)) is None:
             return False
         ledger = _ledger()
+        if budget is not None:
+            ledger.budget = budget
         queued = ledger.observe(connection_id, response, log)
         if ledger.latest is not None:
             _LATEST = ledger.latest

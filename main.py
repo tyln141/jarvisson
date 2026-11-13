@@ -1343,8 +1343,9 @@ class JarvisLive:
         try:
             while True:
                 async for response in self.session.receive():
-                    # Observation only (never raises, never blocks); not part of any budget.
-                    live_usage.observe(getattr(self, "_usage_conn_id", None), response, self.ui.write_debug)
+                    # Never raises/blocks; budget charged only if JARVIS_LIVE_USAGE_MODE is set.
+                    live_usage.observe(getattr(self, "_usage_conn_id", None), response,
+                                       self.ui.write_debug, budget=self.runtime.budget)
                     update = getattr(response, "session_resumption_update", None)
                     if update is not None and getattr(update, "resumable", False) and update.new_handle:
                         self._resume_handle = update.new_handle
@@ -1540,6 +1541,7 @@ class JarvisLive:
                         asyncio.TaskGroup() as tg,
                     ):
                         self.session        = session
+                        live_usage.end_connection(getattr(self, "_usage_conn_id", None))
                         self._usage_conn_id = live_usage.new_connection_id()
                         self.audio_in_queue = asyncio.Queue()
                         self.out_queue      = asyncio.Queue(maxsize=10)
@@ -1624,6 +1626,11 @@ class JarvisLive:
             self._restart_async = None
             self._loop = None
             self.runtime.loop = None
+            try:
+                live_usage.end_connection(getattr(self, "_usage_conn_id", None))
+                live_usage.flush()  # pending budget writes land before the store closes
+            except Exception:
+                pass
             try:
                 self.runtime.close()
                 runtime_mod.set_runtime(None)
