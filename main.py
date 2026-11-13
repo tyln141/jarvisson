@@ -1660,7 +1660,12 @@ def _open_control_center(ui: JarvisUI, jarvis, single_window: bool = False) -> N
         from tools import system_tools
 
         workspace = system_tools.workspace()
-        vm = HudViewModel(jarvis.runtime, ui, workspace)
+        from hud.resources import ResourceSampler
+
+        sampler = ResourceSampler()
+        sampler.start()  # background thread; the Tk thread only reads the cached value
+        vm = HudViewModel(jarvis.runtime, ui, workspace, agent_core=getattr(jarvis, "agent_core", None),
+                          sampler=sampler)
 
         def connect(folder: str) -> str:
             try:

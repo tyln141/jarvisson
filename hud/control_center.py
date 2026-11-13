@@ -8,12 +8,14 @@ Monitor previews are OFF by default (privacy) and only captured while enabled.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from .viewmodel import HudViewModel
+from .resources import format_resources
+from .viewmodel import HudViewModel, parse_drop_paths
 
 BG, PANEL, EDGE = "#050b16", "#0a1424", "#12304a"
 CYAN, CYAN_DIM, TEXT, MUTED = "#22d3ee", "#0e7490", "#d6f3fb", "#6b8799"
@@ -86,6 +88,8 @@ class ControlCenter:
         # status strip (top)
         self.status = tk.Label(win, text="", bg=BG, fg=MUTED, font=("Consolas", 9), anchor="w")
         self.status.grid(row=0, column=0, columnspan=3, sticky="ew", padx=12, pady=(8, 0))
+        self.res_label = tk.Label(win, text="", bg=BG, fg=MUTED, font=("Consolas", 9), anchor="w")
+        self.res_label.grid(row=3, column=0, columnspan=3, sticky="ew", padx=12, pady=(0, 6))
         # left panel
         left = tk.Frame(win, bg=BG)
         left.grid(row=1, column=0, sticky="ns", padx=(10, 5), pady=8)
@@ -118,20 +122,41 @@ class ControlCenter:
         self.preview = tk.Label(ws, bg=BG, fg=MUTED, text="Önizleme kapalı. Etkinleştirirseniz seçili monitörün küçük "
                                 "bir görüntüsü yalnızca bu pencerede gösterilir; kaydedilmez, gönderilmez.")
         self.preview.pack(fill="both", expand=True, padx=8, pady=8)
-        # right panel
+        # right panel: tabs (tasks / tools / logs) + approvals always visible
         right = tk.Frame(win, bg=BG)
         right.grid(row=1, column=2, sticky="ns", padx=(5, 10), pady=8)
-        act = self._frame(right, "Aktif görevler")
-        self.task_box = self._listbox(act, 7)
-        self.progress = ttk.Progressbar(act, maximum=100)
+        self.tabs = ttk.Notebook(right)
+        self.tabs.pack(fill="x", pady=3)
+        tasks_tab, tools_tab, logs_tab = (tk.Frame(self.tabs, bg=PANEL) for _ in range(3))
+        self.tabs.add(tasks_tab, text="Görevler")
+        self.tabs.add(tools_tab, text="Araçlar")
+        self.tabs.add(logs_tab, text="Loglar")
+        tk.Label(tasks_tab, text="AKTİF", bg=PANEL, fg=CYAN, font=("Segoe UI Semibold", 8),
+                 anchor="w").pack(fill="x", padx=8, pady=(6, 0))
+        self.task_box = self._listbox(tasks_tab, 5)
+        tk.Label(tasks_tab, text="KUYRUK / YARIDA KALAN", bg=PANEL, fg=CYAN,
+                 font=("Segoe UI Semibold", 8), anchor="w").pack(fill="x", padx=8)
+        self.queue_box = self._listbox(tasks_tab, 3)
+        self.progress = ttk.Progressbar(tasks_tab, maximum=100)
         self.progress.pack(fill="x", padx=8)
-        self.step_label = tk.Label(act, text="", bg=PANEL, fg=MUTED, justify="left", wraplength=300, anchor="w")
+        self.step_label = tk.Label(tasks_tab, text="", bg=PANEL, fg=MUTED, justify="left", wraplength=300,
+                                   anchor="w")
         self.step_label.pack(fill="x", padx=8, pady=4)
-        tk.Button(act, text="Seçili görevi iptal et", command=self._cancel_selected, bg=EDGE, fg=TEXT,
-                  relief="flat").pack(fill="x", padx=8, pady=(0, 8))
-        act.pack(fill="x", pady=3)
+        buttons = tk.Frame(tasks_tab, bg=PANEL)
+        buttons.pack(fill="x", padx=8, pady=(0, 8))
+        for text, cmd in (("Duraklat/Devam", self._pause_selected), ("İptal", self._cancel_selected)):
+            tk.Button(buttons, text=text, command=cmd, bg=EDGE, fg=TEXT, relief="flat") \
+                .pack(side="left", padx=(0, 6))
         self.task_box.bind("<<ListboxSelect>>", lambda _e: self._show_steps())
-        self.appr_box = self._lbl_list(right, "Onay bekleyenler", 4, width=40)
+        self.queue_box.bind("<<ListboxSelect>>", lambda _e: self._show_steps())
+        tk.Label(tools_tab, text="ÇALIŞAN ARAÇLAR", bg=PANEL, fg=CYAN, font=("Segoe UI Semibold", 8),
+                 anchor="w").pack(fill="x", padx=8, pady=(6, 0))
+        self.tools_box = self._listbox(tools_tab, 4)
+        tk.Label(tools_tab, text="ARAÇ GEÇMİŞİ", bg=PANEL, fg=CYAN, font=("Segoe UI Semibold", 8),
+                 anchor="w").pack(fill="x", padx=8)
+        self.hist_box = self._listbox(tools_tab, 6)
+        self.log_box = self._listbox(logs_tab, 11)
+        self.appr_box = self._lbl_list(right, "Onay bekleyenler", 3, width=40)
         # bottom control bar
         bar = tk.Frame(win, bg=PANEL, highlightbackground=EDGE, highlightthickness=1)
         bar.grid(row=2, column=0, columnspan=3, sticky="ew", padx=10, pady=(0, 10))
@@ -139,9 +164,11 @@ class ControlCenter:
         self.entry.pack(side="left", fill="x", expand=True, padx=10, pady=10)
         self.entry.bind("<Return>", self._submit)
         for text, cmd, colour in (("Mikrofon", self.on_mute, CYAN), ("Duraklat", self.on_pause, CYAN),
+                                  ("Dosya ekle", self._pick_files, CYAN),
                                   ("Proje bağla", self._connect_project, CYAN), ("ACİL DURDUR", self.on_stop, RED)):
             tk.Button(bar, text=text, command=cmd or (lambda: None), bg=EDGE, fg=colour, relief="flat",
                       font=("Segoe UI Semibold", 9)).pack(side="left", padx=4, pady=10)
+        self._enable_drop()
 
     def _lbl_list(self, parent, title, height, width=30) -> tk.Listbox:
         frame = self._frame(parent, title)
@@ -155,27 +182,84 @@ class ControlCenter:
         text = self.entry.get().strip()
         if text and self.on_command:
             self.entry.delete(0, "end")
-            self.on_command(text)
+            self.on_command(self.vm.compose_command(text))
+
+    # attachments: picker and drag-and-drop both end in ``attach`` (paths only)
+    def _pick_files(self) -> None:
+        paths = filedialog.askopenfilenames(parent=self.win, title="Eklenecek dosyaları seç")
+        if paths:
+            self.attach(list(paths))
+
+    def attach(self, paths) -> None:
+        accepted, rejected = self.vm.attach_files(paths)
+        if accepted:
+            self.add_chat(f"SYS: {len(accepted)} dosya eklendi (bir sonraki komutla yol olarak gider).")
+        if rejected:
+            self.add_chat(f"SYS: {len(rejected)} dosya eklenemedi (yok, klasör, gizli anahtar/.env "
+                          "benzeri veya sınır aşıldı).")
+
+    def _on_drop(self, data: str) -> None:
+        self.attach(parse_drop_paths(data))
+
+    def _enable_drop(self) -> None:
+        """Drag-and-drop needs the optional tkdnd package; without it only the picker works."""
+        self.drop_enabled = False
+        try:
+            interp = self.win.tk
+            interp.call("package", "require", "tkdnd")
+            command = interp.createcommand(f"jarvis_drop_{id(self)}", self._on_drop)
+            interp.call("tkdnd::drop_target", "register", self.win._w, "DND_Files")  # pyright: ignore[reportAttributeAccessIssue]
+            interp.call("bind", self.win._w, "<<Drop:DND_Files>>", f"{command} %D")  # pyright: ignore[reportAttributeAccessIssue]
+            self.drop_enabled = True
+        except Exception:
+            self.drop_enabled = False
 
     def _selected_task_id(self) -> str | None:
         sel = self.task_box.curselection()
         tasks = getattr(self, "_active", [])
         return tasks[sel[0]]["id"] if sel and sel[0] < len(tasks) else None
 
-    def _cancel_selected(self) -> None:
+    def _selected_any_id(self) -> str | None:
+        """Active task first, otherwise a queued / interrupted one."""
         job_id = self._selected_task_id()
+        if job_id:
+            return job_id
+        sel = self.queue_box.curselection()
+        rows = getattr(self, "_queue", [])
+        return rows[sel[0]]["id"] if sel and sel[0] < len(rows) else None
+
+    def _cancel_selected(self) -> None:
+        job_id = self._selected_any_id()
         if job_id:
             self.vm.cancel(job_id)
             self._refresh()
 
-    def _show_steps(self) -> None:
-        job_id = self._selected_task_id()
+    def _pause_selected(self) -> None:
+        """Toggle: pause a running goal, resume a paused or interrupted one."""
+        job_id = self._selected_any_id()
         if not job_id:
             return
-        task = next(t for t in self._active if t["id"] == job_id)
-        self.progress["value"] = task["progress"] * 100
-        steps = self.vm.steps(job_id)
-        self.step_label.config(text=(task["message"] or "") + ("\nAdımlar: " + " → ".join(steps) if steps else ""))
+        detail = self.vm.task_detail(job_id) or {}
+        if detail.get("paused") or detail.get("status") == "interrupted":
+            self.vm.resume(job_id)
+        else:
+            self.vm.pause(job_id)
+        self._refresh()
+
+    def _show_steps(self) -> None:
+        job_id = self._selected_any_id()
+        detail = self.vm.task_detail(job_id) if job_id else None
+        if not detail:
+            return
+        self.progress["value"] = detail["progress"] * 100
+        steps = " → ".join(f"{s['tool']} ({s['status']})" for s in detail["steps"])
+        head = f"{detail['state']}{' · duraklatıldı' if detail['paused'] else ''}"
+        lines = [head + (f" — {detail['message']}" if detail["message"] else "")]
+        if steps:
+            lines.append("Adımlar: " + steps)
+        if detail["error"]:
+            lines.append("Hata: " + str(detail["error"]))
+        self.step_label.config(text="\n".join(lines))
 
     def _selected_skill(self) -> str | None:
         sel = self.skill_box.curselection()
@@ -210,6 +294,13 @@ class ControlCenter:
         self._fill(self.chat_box, list(vm.chat)[-30:], see_end=True)
         self._active = vm.active_tasks()
         self._fill(self.task_box, [f"{t['goal'][:34]} — {t['status_tr']} %{int(t['progress'] * 100)}" for t in self._active])
+        self._queue = vm.queued_tasks() + vm.recoverable_tasks()
+        self._fill(self.queue_box, [
+            f"{'↻' if t['status'] == 'interrupted' else '#' + str(t.get('priority', '-'))} "
+            f"{t['goal'][:34]} — {t['status_tr']}" for t in self._queue])
+        self._fill(self.tools_box, [f"⚙ {t['tool']}" for t in vm.active_tools()] or ["(çalışan araç yok)"])
+        self._fill(self.hist_box, [f"{h['status']:<10} {h['tool']}" for h in vm.tool_history(20)])
+        self._fill(self.log_box, vm.logs(60), see_end=True)
         self._fill(self.prev_box, [f"{t['status_tr']:<10} {t['goal'][:30]}" for t in vm.previous_tasks()])
         proj = vm.projects()
         self._fill(self.proj_box, [f"Aktif proje: {proj['active']}"] + [f"📁 {w}" for w in proj["workspaces"]]
@@ -221,9 +312,12 @@ class ControlCenter:
         mons = self.monitors_provider()
         self.monitor_menu.config(values=[str(m.index) for m in mons] or ["1"])
         self.status.config(
-            text=f"Durum: {s['state']}  |  Aktif görev: {s['active']}  |  Onay: {s['approvals']}  |  "
+            text=f"Durum: {s['state']} ({s['connection']['label']})  |  Aktif görev: {s['active']}  |  "
+                 f"Onay: {s['approvals']}  |  "
                  f"Token bütçesi: %{int(s['budget_ratio'] * 100)} ({s['budget_level']})  |  Monitör: {len(mons)}  |  {s['time']}",
             fg={"warn": AMBER, "stop": RED}.get(s["budget_level"], MUTED))
+        self.res_label.config(text=format_resources(s["resources"]),
+                              fg=AMBER if s["resources"].get("stale") else MUTED)
         self._update_preview()
 
     @staticmethod
@@ -231,9 +325,12 @@ class ControlCenter:
         current = list(box.get(0, "end"))
         if current == rows:
             return
+        selected = [i for i in box.curselection() if i < len(rows)]  # keep the user's selection
         box.delete(0, "end")
         for row in rows:
             box.insert("end", row)
+        for index in selected:
+            box.selection_set(index)
         if see_end:
             box.see("end")
 
@@ -302,6 +399,8 @@ class ControlCenter:
                 except tk.TclError:
                     pass
         self._after = self._anim_after = None
+        with contextlib.suppress(Exception):
+            self.vm.close()  # stops the resource sampler thread
         if self.on_close is not None:
             try:
                 self.on_close()

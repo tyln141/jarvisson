@@ -5,19 +5,49 @@ Kept separate so it is unit-testable and so the Tk layer stays a thin renderer.
 
 from __future__ import annotations
 
+import json
+import os
+import re
 import time
 from collections import deque
 from typing import Any
 
+from core.lifecycle import state_of_job
+from core.redaction import redact
+
+from .resources import UNKNOWN
+
 ACTIVE = ("queued", "running")
 STATUS_TR = {"queued": "sırada", "running": "çalışıyor", "completed": "tamamlandı", "failed": "başarısız",
              "cancelled": "iptal", "interrupted": "yarıda kaldı"}
+MAX_ATTACHMENTS = 10
+SECRET_FILE_RE = re.compile(r"(?i)^(\.env.*|id_(rsa|dsa|ecdsa|ed25519).*|.*\.(pem|key|pfx|p12|kdbx))$")
+CONNECTION_LABELS = {"LISTENING": "çevrimiçi", "SPEAKING": "çevrimiçi", "THINKING": "çevrimiçi",
+                     "ERROR": "hata", "INITIALISING": "bağlanıyor", "PAUSED": "duraklatıldı"}
+_DROP_RE = re.compile(r'\{([^}]*)\}|"([^"]*)"|(\S+)')
+
+
+def parse_drop_paths(data: str) -> list[str]:
+    """Paths from a Tk drag-and-drop payload ({braced names with spaces} / "quoted" / bare)."""
+    paths = []
+    for braced, quoted, bare in _DROP_RE.findall(data or ""):
+        item = braced or quoted or bare.strip("{}")
+        if item:
+            paths.append(item)
+    return paths
 
 
 class HudViewModel:
-    def __init__(self, runtime, ui=None, workspace=None, history: int = 200) -> None:
+    def __init__(self, runtime, ui=None, workspace=None, history: int = 200, agent_core=None,
+                 sampler=None) -> None:
         self.runtime, self.ui, self.workspace = runtime, ui, workspace
+        self.agent_core, self.sampler = agent_core, sampler
         self.chat: deque[str] = deque(maxlen=history)
+        self.attachments: list[str] = []
+
+    def close(self) -> None:
+        if self.sampler is not None:
+            self.sampler.stop()
 
     # chat ------------------------------------------------------------------
     def add_chat(self, text: str) -> None:
@@ -25,19 +55,24 @@ class HudViewModel:
 
     # tasks -----------------------------------------------------------------
     def active_tasks(self) -> list[dict]:
-        rows = []
-        for status in ACTIVE:
-            rows += self.runtime.store.list(status, 20)
-        return [self._task(r) for r in rows]
+        return [self._task(r) for r in self.runtime.store.list("running", 20)]
+
+    def queued_tasks(self) -> list[dict]:
+        """Waiting goals in the order the scheduler will start them."""
+        rows = sorted(self.runtime.store.list("queued", 100), key=lambda r: (r["priority"], r["created"]))
+        return [dict(self._task(r), priority=r["priority"]) for r in rows]
+
+    def recoverable_tasks(self) -> list[dict]:
+        return [self._task(r) for r in self.runtime.store.list("interrupted", 20)]
 
     def previous_tasks(self, limit: int = 12) -> list[dict]:
         done = [r for r in self.runtime.store.list(None, 60) if r["status"] not in ACTIVE]
         return [self._task(r) for r in done[:limit]]
 
-    @staticmethod
-    def _task(row: dict) -> dict:
-        return {"id": row["id"], "goal": row["goal"], "status": row["status"],
-                "status_tr": STATUS_TR.get(row["status"], row["status"]),
+    def _task(self, row: dict) -> dict:
+        paused = self.runtime.orchestrator.is_paused(row["id"])
+        return {"id": row["id"], "goal": row["goal"], "status": row["status"], "paused": paused,
+                "status_tr": "duraklatıldı" if paused else STATUS_TR.get(row["status"], row["status"]),
                 "progress": max(0.0, min(1.0, float(row.get("progress") or 0))),
                 "message": row.get("message") or "", "resource": row.get("resource") or "default"}
 
@@ -52,8 +87,85 @@ class HudViewModel:
         steps = data.get("steps") or data.get("plan") or []
         return [str(s.get("tool", s) if isinstance(s, dict) else s) for s in steps][:12]
 
+    def task_detail(self, job_id: str) -> dict | None:
+        """Lifecycle state and per-step status. Never includes step arguments or outputs."""
+        job = self.runtime.store.get(job_id)
+        if not job:
+            return None
+        try:
+            data = json.loads(job.get("checkpoint") or "{}")
+        except ValueError:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        plan: Any = data.get("plan")
+        done: Any = data.get("done")
+        inflight: Any = data.get("inflight")
+        plan = plan if isinstance(plan, list) else []
+        done = done if isinstance(done, dict) else {}
+        inflight = inflight if isinstance(inflight, list) else []
+        steps = []
+        for index, step in enumerate(plan, start=1):
+            if not isinstance(step, dict):
+                continue
+            step_id = str(step.get("id") or f"s{index}")
+            status = ("tamamlandı" if step_id in done
+                      else "çalışıyor" if step_id in inflight else "bekliyor")
+            steps.append({"id": step_id, "tool": str(step.get("tool", "?")), "status": status})
+        return {"id": job["id"], "goal": job["goal"], "status": job["status"],
+                "state": state_of_job(job).value, "paused": self.runtime.orchestrator.is_paused(job_id),
+                "progress": float(job.get("progress") or 0), "message": job.get("message") or "",
+                "error": redact(job.get("error") or "", max_str=240), "steps": steps,
+                "steps_done": sum(1 for s in steps if s["status"] == "tamamlandı")}
+
     def cancel(self, job_id: str) -> bool:
         return self.runtime.jobs.cancel(job_id)
+
+    def pause(self, job_id: str) -> bool:
+        return self.runtime.orchestrator.pause(job_id)
+
+    def resume(self, job_id: str) -> bool:
+        if self.runtime.orchestrator.resume(job_id):
+            return True
+        job = self.runtime.store.get(job_id) or {}
+        return bool(job.get("kind") != "goal" and self.runtime.jobs.resume(job_id))
+
+    # tools / history / logs ---------------------------------------------------
+    def active_tools(self) -> list[dict]:
+        manager = getattr(self.agent_core, "task_manager", None)
+        if manager is None:
+            return []
+        return [{"task_id": r["task_id"], "tool": r["tool_name"]}
+                for r in manager.snapshot() if r["status"] == "running"]
+
+    def tool_history(self, limit: int = 30, status: str | None = None) -> list[dict]:
+        history = getattr(self.runtime, "history", None)
+        return history.recent(limit=limit, status=status) if history is not None else []
+
+    def logs(self, limit: int = 40, levels: tuple[str, ...] | None = None) -> list[str]:
+        entries: list[Any] = list(getattr(self.ui, "_debug_entries", None) or [])
+        rows = [str(text) for level, text in entries if levels is None or level in levels]
+        return [redact(row, max_str=300) for row in rows[-limit:]]
+
+    # attachments (paths only; contents are never read here) ----------------------
+    def attach_files(self, paths) -> tuple[list[str], list[str]]:
+        accepted, rejected = [], []
+        for raw in paths:
+            path = os.path.abspath(str(raw))
+            name = os.path.basename(path)
+            if (not os.path.isfile(path) or SECRET_FILE_RE.match(name)
+                    or len(self.attachments) >= MAX_ATTACHMENTS):
+                rejected.append(path)
+            elif path not in self.attachments:
+                self.attachments.append(path)
+                accepted.append(path)
+        return accepted, rejected
+
+    def compose_command(self, text: str) -> str:
+        if not self.attachments:
+            return text
+        files = "; ".join(self.attachments)
+        self.attachments = []
+        return f"{text}\n[Ekli dosyalar (yalnızca yol): {files}]"
 
     # approvals -------------------------------------------------------------
     def pending_approvals(self) -> list[tuple[str, str]]:
@@ -100,9 +212,17 @@ class HudViewModel:
                         f"çıktı {fields['response_token_count']}, düşünme {fields['thoughts_token_count']}",
                 "fields": fields}
 
+    def resources(self) -> dict[str, Any]:
+        return self.sampler.latest() if self.sampler is not None else dict(UNKNOWN)
+
+    def connection(self) -> dict[str, str]:
+        state = str(getattr(self.ui, "_jarvis_state", "—")) if self.ui else "—"
+        return {"state": state, "label": CONNECTION_LABELS.get(state, "bilinmiyor")}
+
     def status(self) -> dict[str, Any]:
         budget = self.runtime.budget.status()
         return {"state": getattr(self.ui, "_jarvis_state", "—") if self.ui else "—",
+                "connection": self.connection(), "resources": self.resources(),
                 "live_usage": self.live_usage_status(),
                 "budget_ratio": budget["ratio"], "budget_level": budget["level"],
                 "active": len(self.active_tasks()), "approvals": len(self.pending_approvals()),
