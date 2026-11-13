@@ -50,6 +50,7 @@ ARAÇLAR:
 - set_active_project / project_memory_save / project_memory_search: Proje bazlı hafıza (global hafızadan ayrı)
 - budget_status: API token bütçesi
 - list_editing_apps / pick_editing_app: Kurulu video ve fotoğraf düzenleme programlarını (Premiere, DaVinci Resolve, Photoshop, GIMP vb.) listeler ve iş için uygun olanı seçer; hiçbir şey açmaz
+- desktop_launch_app / desktop_act / desktop_stop: Kayıtlı düzenleme programını başlatır ve ön plandaki penceresine tıklama/yazma/kısayol gönderir; varsayılan dry_run (gerçek giriş HUD onayı ister), pencere veya ekran beklenenden farklıysa durur
 - get_location / set_location / get_local_time: Kayıtlı konum (varsayılan Ankara, Türkiye), konum değiştirme ("konumum İzmir"), yerel saat
 - list_monitors / list_windows / focus_window / move_window / close_window: Monitör ve pencere yönetimi ("Chrome'u 2. monitöre taşı"); analyze_screen(target="monitor_2") ikinci ekranı analiz eder
 - system_status: Gerçek zamanlı CPU/RAM/GPU/disk/ağ/pil durumu

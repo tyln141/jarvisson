@@ -76,5 +76,38 @@ class ToolTests(unittest.TestCase):
             self.assertEqual(tools[name].risk, "read", name)
 
 
+class ControlToolTests(unittest.TestCase):
+    def test_control_tools_are_high_risk_except_stop(self):
+        from core.dynamic_tools import discover
+        tools = {t.name: t for t in discover("tools").tools}
+        self.assertEqual(tools["desktop_launch_app"].risk, "high")
+        self.assertEqual(tools["desktop_act"].risk, "high")
+        self.assertEqual(tools["desktop_stop"].risk, "read")
+
+    def test_default_is_dry_run_and_sends_no_input(self):
+        reg = registry([PREMIERE], {"adobe premiere pro.exe": PREMIERE})
+        reg.scan()
+        with patch.object(desktop_tools, "_registry", lambda: reg), \
+                patch.object(desktop_tools, "PyAutoGuiBackend", side_effect=AssertionError("real input")), \
+                patch.object(desktop_tools, "real_launch", side_effect=AssertionError("real launch")), \
+                patch("engines.system.windows.list_windows", return_value=[]):
+            launch = desktop_tools.desktop_launch_app({"app": "premiere_pro"})
+            act = desktop_tools.desktop_act({"app": "premiere_pro",
+                                             "actions": [{"kind": "click", "x": 1, "y": 2}]})
+        self.assertIn("dry-run", launch)
+        self.assertIn("dry-run", act)
+
+    def test_bad_actions_are_reported(self):
+        self.assertTrue(desktop_tools.desktop_act({"app": "x", "actions": []}).startswith("Hata"))
+        self.assertTrue(desktop_tools.desktop_act({"app": "x", "actions": [{"kind": "click", "x": "a"}]})
+                        .startswith("Hata"))
+
+    def test_stop_sets_the_cancel_flag(self):
+        desktop_tools._CANCEL.clear()
+        desktop_tools.desktop_stop({})
+        self.assertTrue(desktop_tools._CANCEL.is_set())
+        desktop_tools._CANCEL.clear()
+
+
 if __name__ == "__main__":
     unittest.main()
