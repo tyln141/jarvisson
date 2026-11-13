@@ -11,8 +11,11 @@ import time
 from functools import lru_cache
 
 from core.dynamic_tools import ToolDef, object_schema
-from engines.desktop import checks
+from pathlib import Path
+
+from engines.desktop import checks, fileguard
 from engines.desktop.apps import CATEGORY_TR, AppRegistry
+from engines.desktop.workflows import plan_workflow
 from engines.desktop.control import Action, DesktopController, PyAutoGuiBackend, RunResult, real_launch
 
 STR = {"type": "STRING"}
@@ -155,6 +158,44 @@ def desktop_act(args: dict) -> str:
         return f"Hata: Eylem başarısız ({type(exc).__name__})."
 
 
+def _in_ws(path: str, must_exist: bool = True) -> str:
+    from tools import system_tools
+    return str(system_tools.workspace().resolve(path, must_exist=must_exist))
+
+
+def _guarded(fn):
+    def wrapper(args: dict) -> str:
+        try:
+            return fn(args)
+        except (ValueError, OSError, KeyError) as exc:  # FileSafetyError/WorkflowError/FileGuardError
+            return f"Hata: {exc}" if isinstance(exc, ValueError) else f"Hata: {type(exc).__name__}"
+    return wrapper
+
+
+@_guarded
+def plan_edit_workflow(args: dict) -> str:
+    registry = _registry()
+    _cached_or_scan(registry)
+    plan = plan_workflow(str(args.get("kind", "")), str(args.get("task", "")), _in_ws(str(args.get("src", ""))),
+                         registry, prefer=_preferred())
+    return plan.render()
+
+
+@_guarded
+def prepare_edit_copy(args: dict) -> str:
+    dest = _in_ws(str(args["dest_dir"]), must_exist=False) if args.get("dest_dir") else None
+    copy = fileguard.working_copy(_in_ws(str(args.get("src", ""))), dest)
+    return f"Çalışma kopyası hazır ve doğrulandı: {copy.path}\nOrijinal değişmedi: {copy.source}"
+
+
+@_guarded
+def verify_export_file(args: dict) -> str:
+    minutes = float(args.get("max_age_minutes", 60))
+    started = time.time() - max(0.1, minutes) * 60
+    return fileguard.verify_export(Path(_in_ws(str(args.get("path", "")))), started_at=started,
+                                   min_bytes=int(args.get("min_bytes", 1))).report()
+
+
 def desktop_stop(args: dict) -> str:
     _CANCEL.set()
     return "Masaüstü eylemleri için iptal isteği gönderildi."
@@ -187,6 +228,19 @@ TOOLS = [
                     "verify_title": STR, "verify_file": STR,
                     "keys": {"type": "ARRAY", "items": STR}}, ["kind"])}}, ["app", "actions"]),
             desktop_act, risk="high", timeout_s=300),
+    ToolDef("plan_edit_workflow",
+            "Video/fotoğraf/içerik üretimi için, KURULU programlara dayalı adım planı çıkarır (hiçbir şey "
+            "oluşturmaz/açmaz). kind: video|photo|creator; task: işin tarifi; src: kaynak dosya.",
+            object_schema({"kind": STR, "task": STR, "src": STR}, ["kind", "task", "src"]),
+            plan_edit_workflow, risk="read", timeout_s=30),
+    ToolDef("prepare_edit_copy",
+            "Kaynak dosyanın doğrulanmış çalışma kopyasını oluşturur (orijinale dokunmaz, var olan dosyanın "
+            "üzerine yazmaz; çalışma alanı içinde).",
+            object_schema({"src": STR, "dest_dir": STR}, ["src"]), prepare_edit_copy, risk="write", timeout_s=300),
+    ToolDef("verify_export_file",
+            "Dışa aktarılan dosyayı doğrular: var mı, yeni mi, boş değil mi, yazımı bitti mi, biçimi uyuyor mu.",
+            object_schema({"path": STR, "max_age_minutes": INT, "min_bytes": INT}, ["path"]),
+            verify_export_file, risk="read", timeout_s=30),
     ToolDef("desktop_stop", "Çalışan masaüstü eylem dizisini sonraki eylemden önce iptal eder.",
             object_schema(), desktop_stop, risk="read", timeout_s=5),
 ]
