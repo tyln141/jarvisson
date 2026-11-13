@@ -125,6 +125,76 @@ class RunReconnectTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await self._run_until(live, lambda: live.calls >= 2 and len(ids) >= 2))
         self.assertEqual(len(set(ids)), len(ids), "her bağlantı yeni kimlik almalı")
 
+    def _logs(self):
+        return " ".join(str(c.args[0]) for c in self.ui.write_log.call_args_list)
+
+    async def _run_to_end(self, live, timeout=5.0):
+        """run() must end by itself (terminal error) without a shutdown request."""
+        with patch.object(self.main.genai, "Client", lambda **kw: self._client(live)):
+            await asyncio.wait_for(self.jl.run(), timeout)
+
+    async def test_1008_billing_stops_reconnect_with_clear_safe_message(self):
+        from websockets.exceptions import ConnectionClosedError
+        from websockets.frames import Close
+
+        reason = ("free tier is not available for this project. "
+                  "please set up billing fake-key-for-tests")
+        closed = ConnectionClosedError(Close(1008, reason), None)
+        live = FakeLive([closed, FakeSession([])])
+        await self._run_to_end(live)
+        self.assertEqual(live.calls, 1, "billing hatasında yeniden bağlanılmamalı")
+        logs = self._logs()
+        self.assertIn("billing", logs.lower())
+        self.assertNotIn("fake-key-for-tests", logs)
+        self.assertNotIn("free tier is not available", logs,
+                         "ham sunucu metni gösterilmemeli")
+        self.ui.set_state.assert_any_call("ERROR")
+        self.assertIsNone(self.jl.session)
+        self.assertIsNone(self.jl.runtime.loop, "kaynaklar kapanmalı")
+
+    async def test_1008_free_tier_eligibility_stops_reconnect(self):
+        error = RuntimeError("1008 None. The Gemini API free tier is not available")
+        live = FakeLive([error, FakeSession([])])
+        await self._run_to_end(live)
+        self.assertEqual(live.calls, 1)
+
+    async def test_1008_generic_policy_error_is_terminal_too(self):
+        live = FakeLive([RuntimeError("1008 None. policy violation"), FakeSession([])])
+        await self._run_to_end(live)
+        self.assertEqual(live.calls, 1)
+        self.ui.set_state.assert_any_call("ERROR")
+        self.assertIn("1008", self._logs())
+
+    async def test_transient_1006_still_reconnects(self):
+        from websockets.exceptions import ConnectionClosedError
+        from websockets.frames import Close
+
+        live = FakeLive([ConnectionClosedError(Close(1006, ""), None), FakeSession([])])
+        self.assertTrue(await self._run_until(live, lambda: live.calls >= 2))
+
+    async def test_auth_error_still_waits_for_a_key_change_instead_of_exiting(self):
+        live = FakeLive([RuntimeError("401 Unauthenticated"), FakeSession([])])
+        with patch.object(self.main.genai, "Client", lambda **kw: self._client(live)):
+            task = asyncio.ensure_future(self.jl.run())
+            await asyncio.sleep(0.4)
+            self.assertFalse(task.done(), "401: anahtar değişimini beklemeli")
+            self.assertEqual(live.calls, 1)
+            self.jl._shutdown_requested.set()
+            await asyncio.wait_for(task, 10)
+        self.assertIn("anahtarı geçersiz", self._logs())
+
+    async def test_client_constructor_error_is_controlled_and_leaks_nothing(self):
+        def boom(**kw):
+            raise ValueError("bad config fake-key-for-tests")
+
+        with patch.object(self.main.genai, "Client", boom):
+            await asyncio.wait_for(self.jl.run(), 5)  # must not raise
+        logs = self._logs()
+        self.assertNotIn("fake-key-for-tests", logs)
+        self.assertIn("istemci", logs.lower())
+        self.ui.set_state.assert_any_call("ERROR")
+        self.assertIsNone(self.jl.runtime.loop)
+
     async def test_shutdown_while_waiting_stops_cleanly(self):
         live = FakeLive([ConnectionResetError("1006")] * 50)
         with patch.object(self.main.genai, "Client", lambda **kw: self._client(live)):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+import re
 from typing import Callable
 
 AUTH_MARKERS = ("401", "403", "unauthenticated", "permission_denied", "api key not valid",
@@ -14,9 +15,36 @@ NETWORK_MARKERS = ("1006", "1011", "1001", "1012", "websocket", "getaddrinfo", "
                    "connection", "unavailable", "503", "reset by peer", "ssl", "eof")
 
 
+BILLING_MARKERS = ("billing", "free tier", "free-tier", "not eligible", "eligibility")
+# Retrying cannot fix these; stop reconnecting.
+TERMINAL_KINDS = frozenset({"billing", "policy"})
+_POLICY_CODE = re.compile(r"(?<!\d)1008(?!\d)")
+
+
+def _close_code(exc: BaseException) -> int | None:
+    """WebSocket close code of the exception (websockets: ``rcvd.code``), if any."""
+    for holder in (exc, getattr(exc, "rcvd", None)):
+        code = getattr(holder, "code", None)
+        if isinstance(code, int) and not isinstance(code, bool):
+            return code
+    return None
+
+
 def classify_error(exc: BaseException) -> str:
-    """-> 'auth' | 'quota' | 'unsupported' | 'network' | 'unknown'"""
+    """-> 'billing' | 'policy' | 'auth' | 'quota' | 'unsupported' | 'network'
+    | 'unknown'
+
+    'billing' (1008/eligibility text) and 'policy' (other 1008) are terminal:
+    see TERMINAL_KINDS. They are checked first because ``ConnectionClosedError``
+    would otherwise look like 'network'.
+    """
     text = f"{type(exc).__name__} {exc}".lower()
+    is_1008 = _close_code(exc) == 1008 or bool(_POLICY_CODE.search(text))
+    billing_text = any(m in text for m in BILLING_MARKERS)
+    if billing_text and (is_1008 or "set up billing" in text):
+        return "billing"
+    if is_1008:
+        return "policy"
     if any(m in text for m in AUTH_MARKERS):
         return "auth"
     if any(m in text for m in QUOTA_MARKERS):

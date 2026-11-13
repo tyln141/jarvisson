@@ -29,6 +29,40 @@ class ReconnectPolicyTests(unittest.TestCase):
             self.assertEqual(classify_error(RuntimeError(text)), expected, text)
         self.assertEqual(classify_error(ConnectionResetError("x")), "network")
 
+    def test_1008_billing_and_policy_closes_are_terminal_classes(self):
+        from websockets.exceptions import ConnectionClosedError
+        from websockets.frames import Close
+
+        billing = ("The Gemini API free tier is not available for this project. "
+                   "To use the Gemini API, please set up billing")
+
+        def kind(exc):
+            return classify_error(exc)
+
+        closed = ConnectionClosedError(Close(1008, billing), None)
+        # not "network" despite the class name
+        self.assertEqual(kind(closed), "billing")
+        self.assertEqual(kind(RuntimeError(f"1008 None. {billing}")), "billing")
+        self.assertEqual(
+            kind(RuntimeError("1008 None. free tier is not available")), "billing")
+        self.assertEqual(
+            kind(RuntimeError("project is not eligible: set up billing")), "billing")
+        # generic policy violation: still terminal, but a distinct class
+        policy = ConnectionClosedError(Close(1008, "policy violation"), None)
+        self.assertEqual(kind(policy), "policy")
+        self.assertEqual(
+            kind(RuntimeError("1008 None. Operation is not implemented")), "policy")
+
+    def test_non_1008_classes_are_unchanged_by_billing_rules(self):
+        from websockets.exceptions import ConnectionClosedError
+        from websockets.frames import Close
+
+        closed = ConnectionClosedError(Close(1006, ""), None)
+        self.assertEqual(classify_error(closed), "network")
+        self.assertEqual(classify_error(RuntimeError("10080 something")), "unknown")
+        self.assertEqual(classify_error(RuntimeError("403 PERMISSION_DENIED")), "auth")
+        self.assertEqual(classify_error(RuntimeError("429 quota")), "quota")
+
     def test_backoff_grows_is_capped_jittered_and_resets(self):
         backoff = Backoff(base=1, cap=8, jitter=0.0)
         self.assertEqual([backoff.next() for _ in range(5)], [1, 2, 4, 8, 8])

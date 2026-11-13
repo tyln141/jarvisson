@@ -54,7 +54,19 @@ from core.cancel import run_with_cancel
 from core.dynamic_tools import discover as discover_tools, register_all as register_dynamic_tools
 from core.tool_gateway import ToolGatewayError
 from core.tool_registry import ToolRegistry
-from live.reconnect import Backoff, classify_error, delay_for
+from live.reconnect import TERMINAL_KINDS, Backoff, classify_error, delay_for
+
+TERMINAL_MESSAGES = {
+    "billing": (
+        "ERR: Gemini 1008: bu proje için ücretsiz katman kullanılamıyor veya "
+        "billing gerekli. Yeniden bağlanma durduruldu. Google tarafındaki "
+        "billing/uygunluk durumunu kontrol edin; JARVIS bunu değiştirmez. "
+        "Düzelince uygulamayı yeniden başlatın."),
+    "policy": (
+        "ERR: Gemini 1008 (politika) bağlantıyı reddetti. Yeniden bağlanma "
+        "durduruldu. Proje/anahtar uygunluğunu kontrol edip uygulamayı "
+        "yeniden başlatın."),
+}
 import time
 import uuid
 from types import SimpleNamespace
@@ -1444,11 +1456,19 @@ class JarvisLive:
             self.set_speaking(False)
             stream.close()
 
+    def _new_client(self):
+        """genai.Client or None; a constructor failure is reported without its text."""
+        try:
+            return genai.Client(
+                api_key=get_api_key(), http_options={"api_version": "v1alpha"})
+        except Exception as exc:
+            print(f"[JARVIS] Gemini istemcisi oluşturulamadı: {type(exc).__name__}")
+            self.ui.write_log(
+                "ERR: Gemini istemcisi oluşturulamadı. API ayarlarını kontrol edin.")
+            self.ui.set_state("ERROR")
+            return None
+
     async def run(self):
-        client = genai.Client(
-            api_key=get_api_key(),
-            http_options={"api_version": "v1alpha"}
-        )
         self._loop = asyncio.get_event_loop()
         self.runtime.loop = self._loop
         self._shutdown_async = asyncio.Event()
@@ -1456,6 +1476,9 @@ class JarvisLive:
         backoff = Backoff()
 
         try:
+            client = self._new_client()
+            if client is None:
+                return
             while not self._shutdown_requested.is_set():
                 # Duraklatılmışsa bağlanma, bekle
                 if self._paused:
@@ -1517,6 +1540,11 @@ class JarvisLive:
                     self.set_speaking(False)
                     self._cancel_background_calls()
                     kind = classify_error(e)
+                    if kind in TERMINAL_KINDS:
+                        # Fixed text only: raw server reason may hold project data.
+                        self.ui.write_log(TERMINAL_MESSAGES[kind])
+                        self.ui.set_state("ERROR")
+                        break  # no reconnect; finally: releases the runtime and audio
                     if kind == "unsupported" and self._advanced_live:
                         # Sunucu oturum devam/sıkıştırma ayarını reddetti: eski davranışa dön.
                         self._advanced_live = False
@@ -1529,7 +1557,9 @@ class JarvisLive:
                         current = get_api_key()
                         while not self._shutdown_requested.is_set() and get_api_key() == current:
                             await asyncio.sleep(2)
-                        client = genai.Client(api_key=get_api_key(), http_options={"api_version": "v1alpha"})
+                        client = self._new_client()
+                        if client is None:
+                            break
                         self._resume_handle = None
                         backoff.reset()
                         continue
