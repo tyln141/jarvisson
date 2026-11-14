@@ -47,6 +47,20 @@ class AgentCore:
     def finish_tool(self, task_id: str, result: Any, error: Exception | None = None) -> None:
         self.gateway.finish(task_id, result, error)
 
+    def record_user_action(self, tool: str, args: dict[str, Any], ok: bool, detail: str = "",
+                           source: str = "hud") -> None:
+        """Audit an action the user performed directly (e.g. HUD folder picker).
+
+        The user's own selection is the approval, so no prompt is raised; the guard of the
+        underlying engine still applies. Unknown tool names are recorded as-is.
+        """
+        try:
+            risk = self.gateway.registry.get(tool).risk_level
+        except Exception:
+            risk = "unknown"
+        self.audit.record("user_action", tool=tool, source=source, risk=risk, ok=bool(ok),
+                          args=args, detail=detail[:200])
+
     def new_user_turn(self) -> None:
         """Call when the user speaks/types: untrusted-content taint is cleared."""
         self.gateway.new_user_turn()

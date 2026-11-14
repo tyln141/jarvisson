@@ -1683,10 +1683,12 @@ def _open_control_center(ui: JarvisUI, jarvis, single_window: bool = False) -> N
                           sampler=sampler)
 
         def connect(folder: str) -> str:
+            # Same guard + audit trail as the model's workspace_add tool.
             try:
-                return f"SYS: Proje bağlandı: {workspace.add_root(folder)}"
+                ok, message = vm.connect_workspace(folder)
             except Exception as exc:
                 return f"SYS: Proje bağlanamadı: {exc}"
+            return f"SYS: {message}" if ok else f"SYS: Proje bağlanamadı: {message}"
 
         center = ControlCenter(
             ui.root, vm, on_command=ui.on_text_command, on_stop=ui.on_stop_command,

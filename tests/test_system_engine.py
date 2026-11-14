@@ -170,8 +170,10 @@ class ToolRegistrationTests(unittest.TestCase):
     def test_risks_and_taint(self):
         from tools import system_tools as T
         spec = {t.name: t for t in T.TOOLS}
-        for name in ("file_trash", "close_window", "workspace_add"):
+        for name in ("file_trash", "close_window"):
             self.assertEqual(spec[name].risk, "high")
+        # workspace_add: write (P0-2); broad folders still confirm via policy, see test_p0_workspace.
+        self.assertEqual(spec["workspace_add"].risk, "write")
         self.assertTrue(spec["file_read"].taints)
         self.assertEqual(spec["list_monitors"].risk, "read")
 

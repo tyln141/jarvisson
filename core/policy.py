@@ -21,6 +21,7 @@ approval channel because spoken text can be injected through untrusted audio.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -49,7 +50,25 @@ def external_effect_reason(name: str, args: dict[str, Any]) -> str:
         return "WhatsApp mesajı otomatik gönderilecek"
     if name.startswith("delete_"):
         return "Kalıcı silme işlemi"
+    if name == "workspace_add" and _is_broad_folder(str(args.get("path", ""))):
+        return "Geniş kapsamlı klasör (kullanıcı klasörü veya üstü) çalışma alanı yapılacak"
     return ""
+
+
+def _is_broad_folder(path: str) -> bool:
+    """True for the user's home folder or any of its parents (e.g. C:\\Users).
+
+    Ordinary project folders are low risk (Workspace.add_root already refuses drive roots,
+    system and AppData folders); a workspace this wide would expose the whole profile.
+    """
+    if not path.strip():
+        return False
+    try:
+        resolved = os.path.normcase(os.path.realpath(os.path.expandvars(os.path.expanduser(path.strip()))))
+        home = os.path.normcase(os.path.realpath(os.path.expanduser("~")))
+        return home == resolved or home.startswith(resolved.rstrip("\\/") + os.sep)
+    except (OSError, ValueError):
+        return True  # unreadable path: ask
 
 
 AUTONOMY_LEVELS = ("L0", "L1", "L2")

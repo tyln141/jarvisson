@@ -181,9 +181,14 @@ class HudViewModel:
         if self.workspace is None:
             return False, "Çalışma alanı yöneticisi yok."
         try:
-            return True, f"Proje bağlandı: {self.workspace.add_root(folder)}"
+            message = f"Proje bağlandı: {self.workspace.add_root(folder)}"
+            ok = True
         except ValueError as exc:  # FileGuardError: missing folder, drive root, system folder
-            return False, str(exc)
+            message, ok = str(exc), False
+        recorder = getattr(self.agent_core, "record_user_action", None)
+        if recorder is not None:  # same audit trail as the model-driven workspace_add
+            recorder("workspace_add", {"path": folder}, ok, message)
+        return ok, message
 
     def disconnect_workspace(self, path: str) -> bool:
         if self.workspace is None:

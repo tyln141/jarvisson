@@ -155,7 +155,7 @@ TOOLS = [
             object_schema(), system_status, risk="read", timeout_s=30),
     ToolDef("workspace_list", "Bağlı çalışma alanı klasörlerini listeler.", object_schema(), workspace_list, risk="read"),
     ToolDef("workspace_add", "Bir klasörü çalışma alanı olarak bağlar (dosya araçları yalnızca bunların içinde çalışır).",
-            object_schema({"path": STR}, ["path"]), workspace_add, risk="high"),
+            object_schema({"path": STR}, ["path"]), workspace_add, risk="write"),
     ToolDef("file_list", "Çalışma alanındaki bir klasörün içeriğini listeler.",
             object_schema({"path": STR}), file_list, risk="read"),
     ToolDef("file_read", "Çalışma alanındaki bir metin dosyasını okur (kimlik bilgisi dosyaları hariç).",
