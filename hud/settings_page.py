@@ -31,7 +31,8 @@ def info_lines(key: str, vm: Any, extra: dict[str, str] | None = None) -> list[s
 
     extra = extra or {}
     if key == "theme":
-        return [f"Koyu lacivert ({theme.BG}) · elektrik mavisi ({theme.ELECTRIC})"]
+        name = "Açık" if theme.MODE == "light" else "Koyu lacivert"
+        return [f"{name} ({theme.BG}) · vurgu {theme.ELECTRIC}"]
     if key == "provider":
         return ["Gemini — uygulandı", "Diğer sağlayıcılar: Not implemented"]
     if key in ("policy_enforce", "audit_log"):
@@ -101,9 +102,11 @@ class SettingsPage(tk.Frame):
         store: sm.SettingsStore | None = None,
         monitors_provider: Callable[[], list] | None = None,
         on_move_monitor: Callable[[int], None] | None = None,
+        on_saved: Callable[[list[str]], None] | None = None,
     ) -> None:
         super().__init__(parent, bg=theme.BG)
         self.vm = vm
+        self.on_saved = on_saved
         self.store = store or sm.SettingsStore(audit=self._audit)
         self.monitors_provider = monitors_provider or (lambda: [])
         self.on_move_monitor = on_move_monitor
@@ -397,6 +400,8 @@ class SettingsPage(tk.Frame):
             sm.BY_KEY[k].label for k in saved if sm.BY_KEY[k].status == sm.RESTART
         ]
         self.reload()
+        if self.on_saved is not None:
+            self.on_saved(saved)
         text = f"✓ Kaydedildi ({len(saved)} ayar)."
         if restart:
             text += " Yeniden başlatma gerekir: " + ", ".join(restart)

@@ -15,16 +15,16 @@ from hud import components, nav, theme
 
 class ThemeTests(unittest.TestCase):
     def test_brief_palette_is_exact(self):
-        self.assertEqual(theme.BG, "#080E19")
-        self.assertEqual(theme.SECONDARY, "#101B2B")
-        self.assertEqual(theme.PANEL, "#15243A")
-        self.assertEqual(theme.PRIMARY, "#1677FF")
-        self.assertEqual(theme.ELECTRIC, "#36B9FF")
-        self.assertEqual(theme.TURQUOISE, "#36D6D0")
-        self.assertEqual(theme.SUCCESS, "#35C98A")
-        self.assertEqual(theme.WARNING, "#F0B84B")
-        self.assertEqual(theme.DANGER, "#F06470")
-        self.assertEqual(theme.TEXT, "#E7EFFB")
+        self.assertEqual(theme.DARK["BG"], "#080E19")
+        self.assertEqual(theme.DARK["SECONDARY"], "#101B2B")
+        self.assertEqual(theme.DARK["PANEL"], "#15243A")
+        self.assertEqual(theme.DARK["PRIMARY"], "#1677FF")
+        self.assertEqual(theme.DARK["ELECTRIC"], "#36B9FF")
+        self.assertEqual(theme.DARK["TURQUOISE"], "#36D6D0")
+        self.assertEqual(theme.DARK["SUCCESS"], "#35C98A")
+        self.assertEqual(theme.DARK["WARNING"], "#F0B84B")
+        self.assertEqual(theme.DARK["DANGER"], "#F06470")
+        self.assertEqual(theme.DARK["TEXT"], "#E7EFFB")
 
     def test_every_token_is_a_hex_colour(self):
         for name in theme.TOKENS:

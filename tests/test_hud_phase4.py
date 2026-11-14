@@ -6,7 +6,6 @@ Offline: fake monitors, fake screen grabber, temp directories. No real capture, 
 import os
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -322,6 +321,7 @@ class TkIntegration(unittest.TestCase):
                                                      "ram_used_gb": 1.0, "ram_total_gb": 2.0,
                                                      "gpus": []}, interval_s=0.02)
         sampler.start()
+        own_thread = sampler._thread
         closed = []
         center = self.center(sampler=sampler, on_close=lambda: closed.append(1))
         center._preview_on.set(True)
@@ -333,8 +333,12 @@ class TkIntegration(unittest.TestCase):
         self.assertTrue(sampler._thread is None or not sampler._thread.is_alive())
         self.assertIsNone(center._after)
         self.assertIsNone(center._anim_after)
-        names = [t.name for t in threading.enumerate()]
-        self.assertNotIn("hud-resources", names)
+        # Check THIS test's sampler thread, not the global thread list: another
+        # test's sampler whose provider is still inside a slow call (stop() only
+        # waits 1 s for such a daemon) also carries the name "hud-resources".
+        assert own_thread is not None
+        own_thread.join(2.0)
+        self.assertFalse(own_thread.is_alive())
 
     def test_refresh_errors_never_escape_the_tick(self):
         center = self.center()

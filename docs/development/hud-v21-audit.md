@@ -147,3 +147,23 @@ geçersiz toplu kayıt hiçbir şey yazmaz; UI otonomiyi L2+ yapamaz; policy/aud
 sayfa ilk gösterimde okur (UI-only modda depo okunmaz).
 Gerçek makinede doğrulanmadı: mikrofon/hoparlör testleri, Gemini bağlantı testi, ses cihazı listesi,
 çift monitörde taşıma, DPI/pencere küçültme görünümü, yeniden başlatmada geri yükleme (gerçek DPAPI).
+
+## 7. Aşama D/E/F durumu
+
+**D (etkileşim):** bildirim tepsisi (`hud/notifications.py`, `hud/overlays.py`; kaynak: audit
+`approval` / `tool_rejected` / `tool_finish failed` / `policy deny` + HUD'un kendi olayları: acil durdurma,
+ayar kaydı, yeni onay) üst çubuktaki zil + okunmamış sayacı; onay bandına DETAY (tam ayrıntı, karar yine
+yalnız bandda); acil durdurma tüm sayfalarda tek tık/F12 + sonuç bildirimi (başarısızlık dahil).
+`audit.read_events` artık `status` alanını da döndürür (değer güvenli: completed/failed).
+**E (deneyim):** Ctrl+K arama (`hud/search.py`: sayfalar + Settings alanları + kayıtlı araçlar; Settings
+sonucu ilgili bölümü açar); Command Center sol/sağ panel açma-kapama (Settings > Appearance, kalıcı);
+açık tema (`hud_theme`, açılışta seçilir → yeniden başlatma; WCAG kontrast testli); sayfa geçişinde başlık
+renk geçişi; üst çubukta arama/zil/ayar. Referans PNG (`docs/reference/hud/…234337.png`) gerçekten
+incelendi: bu bir maket — gerçek olmayan içerik (4 bağlı LLM, "OPTIMAL", sahte ajanlar, hava/ağ
+göstergeleri, takvim/Conversations/Workflows menüleri, Executive Briefing) bilinçli olarak KOPYALANMADI;
+yalnızca düzen dili (üstte arama/zil/ayar, kart yüzeyleri, sol menü, alt komut çubuğu) uyarlandı.
+**F (kök neden):** `hud-resources`: `test_close_stops_sampler…` küresel thread listesine bakıyordu; başka bir
+testin yavaş sağlayıcıda takılı daemon örnekleyicisi (stop() en çok 1 sn bekler) aynı adı taşıdığı için
+sıraya bağlı düşüyordu → test kendi thread'ine bakacak şekilde düzeltildi. `test_shutdown_rejects_new_tool_calls`:
+mesaj deterministik "fatal" sınıfında (yeniden deneme/replan yok); kalan tek makul aday yük altında
+`run_coroutine_threadsafe(...).result(5)` zaman aşımı — YENİDEN ÜRETİLEMEDİ, NOT VERIFIED (tanı çıktısı testte durur).

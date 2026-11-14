@@ -15,7 +15,8 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from . import nav, theme
+from . import nav, overlays, search, theme
+from .notifications import Tray, from_audit
 from .pages import PageManager
 from .settings_page import SettingsPage
 from .preview import PreviewController, describe_monitor, mss_grabber
@@ -60,6 +61,7 @@ class ControlCenter:
         # visible window runs the app's controlled shutdown.
         self.on_close = on_close
         self._closing = False
+        self._fade_jobs: list[str] = []
         self._anim_after = None
         self.on_command, self.on_stop, self.on_mute, self.on_pause = on_command, on_stop, on_mute, on_pause
         self.on_connect_project = on_connect_project
@@ -128,6 +130,7 @@ class ControlCenter:
         # left panel
         left = tk.Frame(cc, bg=BG)
         left.grid(row=0, column=0, sticky="ns", padx=(10, 5), pady=8)
+        self._left_panel = left
         self.chat_box = self._lbl_list(left, "Sohbet geçmişi", 9, width=34)
         self.prev_box = self._lbl_list(left, "Önceki görevler", 5, width=34)
         self.proj_box = self._lbl_list(left, "Projeler ve proje hafızası", 6, width=34)
@@ -183,6 +186,7 @@ class ControlCenter:
         # right panel: tabs (tasks / tools / logs) + approvals always visible
         right = tk.Frame(cc, bg=BG)
         right.grid(row=0, column=2, sticky="ns", padx=(5, 10), pady=8)
+        self._right_panel = right
         self.tabs = ttk.Notebook(right)
         self.tabs.pack(fill="x", pady=3)
         tasks_tab, tools_tab, logs_tab = (tk.Frame(self.tabs, bg=PANEL) for _ in range(3))
@@ -227,8 +231,8 @@ class ControlCenter:
         # delay, no modal, no second confirmation.
         self.stop_button = tk.Button(
             bar, text="⏹  ACİL DURDUR  (F12)", command=self._emergency_stop,
-            bg=theme.DANGER, fg="#2A0509", activebackground="#FF8A93",
-            activeforeground="#2A0509", relief="flat", bd=0, cursor="hand2",
+            bg=theme.DANGER, fg=theme.ON_DANGER, activebackground="#FF8A93",
+            activeforeground=theme.ON_DANGER, relief="flat", bd=0, cursor="hand2",
             font=(theme.FONT, 12, "bold"), padx=26, pady=12)
         self.stop_button.pack(side="right", padx=(16, 10), pady=8)
         self.stop_divider = tk.Frame(bar, bg=theme.EDGE, width=2)
@@ -242,9 +246,13 @@ class ControlCenter:
         self.page_manager = PageManager(
             self.win, self.page_host, self.vm, self.pages,
             on_connect_project=self._connect_project)
+        self.tray = Tray()
         self.settings_page = SettingsPage(
             self.page_host, self.vm, monitors_provider=self.monitors_provider,
-            on_move_monitor=self.move_to_monitor)
+            on_move_monitor=self.move_to_monitor, on_saved=self._settings_saved)
+        self.apply_layout()
+        for sequence in ("<Control-k>", "<Control-K>"):
+            self.win.bind(sequence, self.open_palette)
         self.pages["settings"] = self.settings_page
         self._build_placeholder_pages()
         self.show_page(nav.DEFAULT_PAGE)
@@ -267,9 +275,118 @@ class ControlCenter:
         self.clock_label = tk.Label(bar, text="", bg=theme.SECONDARY, fg=TEXT,
                                     font=(theme.FONT, 10))
         self.clock_label.pack(side="right", padx=12)
+        self.gear_button = self._top_button("⚙", lambda: self.show_page("settings"))
+        self.bell_button = self._top_button("🔔", self.open_tray)
+        self.search_button = self._top_button("🔍  Ara  Ctrl+K", self.open_palette)
         self.status = tk.Label(bar, text="", bg=theme.SECONDARY, fg=MUTED,
                                font=(theme.FONT_MONO, 9), anchor="w")
         self.status.pack(side="left", fill="x", expand=True, padx=8)
+
+    def _settings_saved(self, saved: list[str]) -> None:
+        self.apply_layout()
+        self.notify("ok", f"Ayarlar kaydedildi ({len(saved)})")
+
+    def _top_button(self, text: str, command) -> tk.Button:
+        button = tk.Button(
+            self.top_bar, text=text, command=command, relief="flat", bd=0,
+            bg=theme.PANEL, fg=TEXT, activebackground=theme.EDGE,
+            activeforeground=TEXT, font=(theme.FONT, 9), padx=10, pady=3,
+            cursor="hand2",
+        )  # fmt: skip
+        button.pack(side="right", padx=3, pady=5)
+        return button
+
+    # ── notifications, search, layout (phase D/E) ───────────────────────────
+    def notify(self, level: str, title: str, detail: str = "") -> None:
+        self.tray.add(level, title, detail)
+        self._update_bell()
+
+    def _update_bell(self) -> None:
+        count = self.tray.unread()
+        colour = overlays.LEVEL_COLOUR.get(self.tray.worst_unread(), TEXT)
+        self.bell_button.config(
+            text=f"🔔 {count}" if count else "🔔", fg=colour if count else TEXT
+        )
+
+    def _poll_notifications(self, *, force: bool = False) -> None:
+        self._poll_n = getattr(self, "_poll_n", -1) + 1
+        if not force and self._poll_n % 5:  # audit files are re-read: every 5th tick
+            return
+        try:
+            from core.audit import read_events
+
+            rows = read_events(self.vm.audit_dir(), limit=60, days=1)
+        except Exception:
+            return  # tray keeps the local notes; audit unreadable -> no fake ones
+        self.tray.absorb(from_audit(rows))
+        self._update_bell()
+
+    def open_tray(self) -> None:
+        window = getattr(self, "_tray_window", None)
+        if window is not None and window.win.winfo_exists():
+            window.win.lift()
+            return
+        self._poll_notifications(force=True)
+
+        def closed() -> None:
+            self._update_bell()
+
+        self._tray_window = overlays.TrayWindow(self.win, self.tray, closed)
+        self.tray.mark_read()
+        self._update_bell()
+
+    def open_palette(self, _event=None) -> str:
+        window = getattr(self, "_palette", None)
+        if window is not None and window.win.winfo_exists():
+            window.entry.focus_set()
+            return "break"
+        try:
+            names = list(self.vm.runtime.registry.names())
+        except Exception:
+            names = []
+        self._palette = overlays.Palette(self.win, search.build_index(names), self._go)
+        return "break"
+
+    def _go(self, hit: search.Hit) -> None:
+        if hit.kind == "setting":
+            self.show_page("settings")
+            self.settings_page.ensure_loaded()
+            self.settings_page.show_section(hit.target)
+        else:
+            self.show_page(hit.target)
+
+    def apply_layout(self, _saved=None) -> None:
+        """Show/hide the Command Center side panels (Settings > Appearance)."""
+        try:
+            from app_config import get_app_config_value
+
+            show = {
+                "left": bool(get_app_config_value("hud_show_left_panel", True)),
+                "right": bool(get_app_config_value("hud_show_right_panel", True)),
+            }
+        except Exception:
+            show = {"left": True, "right": True}
+        for side, panel in (("left", self._left_panel), ("right", self._right_panel)):
+            if show[side]:
+                panel.grid()
+            else:
+                panel.grid_remove()
+
+    def _fade_in(self, page: tk.Misc) -> None:
+        """Short heading colour fade (no layout change, so it can't flicker)."""
+        heading = getattr(page, "title", None) or getattr(page, "heading", None)
+        if not isinstance(heading, tk.Label) or self._closing:
+            return
+        for job in self._fade_jobs:  # a quick page switch cancels the older fade
+            self.win.after_cancel(job)
+        self._fade_jobs = [
+            self.win.after(70 * i, lambda c=colour, h=heading: self._tint(h, c))
+            for i, colour in enumerate([theme.PRIMARY, theme.ELECTRIC, TEXT])
+        ]
+
+    def _tint(self, label: tk.Label, colour: str) -> None:
+        if not self._closing and label.winfo_exists():
+            label.config(fg=colour)
 
     def _build_nav(self) -> None:
         side = tk.Frame(self.win, bg=theme.SECONDARY, width=NAV_WIDTH,
@@ -314,6 +431,8 @@ class ControlCenter:
         for name, page in self.pages.items():
             if name == key:
                 page.grid(row=0, column=0, sticky="nsew")
+                if key != self.current_page:
+                    self._fade_in(page)
             else:
                 page.grid_remove()
         self.current_page = key
@@ -351,6 +470,9 @@ class ControlCenter:
             self.on_stop()
         except Exception as exc:  # the stop path must not break the HUD
             self.status.config(text=f"Acil durdurma hatası: {type(exc).__name__}", fg=RED)
+            self.notify("error", "Acil durdurma başarısız", type(exc).__name__)
+            return
+        self.notify("warn", "Acil durdurma tetiklendi")
 
     # ── pending approvals (HUD click is the only approval channel) ───────────
     def _build_approval_banner(self) -> None:
@@ -358,7 +480,7 @@ class ControlCenter:
                           highlightthickness=2)
         self.approval_banner = banner
         font = ("Segoe UI Semibold", 10)
-        self.approval_text = tk.Label(banner, text="", bg=AMBER, fg="#1a1200",
+        self.approval_text = tk.Label(banner, text="", bg=AMBER, fg=theme.ON_WARNING,
                                       anchor="w", justify="left", wraplength=760,
                                       font=font)
         self.approval_text.pack(side="left", fill="x", expand=True, padx=10, pady=6)
@@ -368,9 +490,18 @@ class ControlCenter:
         self.approval_allow_btn = tk.Button(
             banner, text="ONAYLA", bg=EDGE, fg=GREEN, relief="flat", font=font,
             width=10, command=lambda: self._answer_approval(True))
+        self.approval_detail_btn = tk.Button(
+            banner, text="DETAY", bg=EDGE, fg=TEXT, relief="flat", font=font,
+            width=8, command=self._show_approval_detail)
         self.approval_deny_btn.pack(side="right", padx=(4, 10), pady=6)
         self.approval_allow_btn.pack(side="right", padx=4, pady=6)
+        self.approval_detail_btn.pack(side="right", padx=4, pady=6)
         self._banner_request_id = ""
+
+    def _show_approval_detail(self) -> None:
+        items = self.vm.pending_approval_items()
+        if items:
+            overlays.approval_detail(self.win, items[0])
 
     def refresh_approvals(self) -> None:
         """Show the oldest pending approval in the banner (on every change and tick)."""
@@ -381,6 +512,8 @@ class ControlCenter:
                 self.approval_banner.grid_remove()
             return
         first = items[0]
+        if first["id"] != self._banner_request_id:
+            self.notify("warn", f"Onay bekleniyor: {first['title']}")
         self._banner_request_id = first["id"]
         extra = f"  (+{len(items) - 1} bekleyen daha)" if len(items) > 1 else ""
         lines = str(first["detail"]).splitlines()[:2]
@@ -687,6 +820,7 @@ class ControlCenter:
         self.res_label.config(text=format_resources(s["resources"]),
                               fg=AMBER if s["resources"].get("stale") else MUTED)
         self._refresh_health()
+        self._poll_notifications()
         self.page_manager.refresh(self.current_page)
         self._update_preview()
 
@@ -766,13 +900,14 @@ class ControlCenter:
         if self._closing:
             return
         self._closing = True
-        for job in (self._after, self._anim_after):
+        for job in (self._after, self._anim_after, *self._fade_jobs):
             if job:
                 try:
                     self.win.after_cancel(job)
                 except tk.TclError:
                     pass
         self._after = self._anim_after = None
+        self._fade_jobs = []
         self.preview_ctl.disable("Pencere kapandı.")
         with contextlib.suppress(Exception):
             self.vm.close()  # stops the resource sampler thread

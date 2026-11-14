@@ -51,7 +51,7 @@ class AuditLog:
 # Fields the HUD may show.  ``args`` is deliberately excluded: it can hold paths
 # and private content even after redaction.
 SAFE_FIELDS = (
-    "ts", "event", "tool", "risk", "action", "approved", "outcome",
+    "ts", "event", "tool", "risk", "action", "approved", "outcome", "status",
     "request_id", "task_id",
 )  # fmt: skip
 _REASON_EVENTS = {"policy", "approval", "tool_rejected", "grant_used", "grants_revoked"}
