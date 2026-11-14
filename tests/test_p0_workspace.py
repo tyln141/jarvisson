@@ -1,4 +1,4 @@
-"""P0-2: workspace_add risk, broad-folder confirmation, HUD binding audited like the tool path.
+"""P0-2: workspace_add risk, broad-folder confirmation, audited HUD binding.
 
 Offline: temp directories and temp audit directory only.
 """
@@ -23,12 +23,18 @@ from tests.test_hud import make_runtime
 
 
 def _spec(name="workspace_add", risk="write"):
-    return ToolSpec(name, "", {"type": "OBJECT", "properties": {"path": {"type": "STRING"}}}, risk_level=risk)
+    return ToolSpec(
+        name,
+        "",
+        {"type": "OBJECT", "properties": {"path": {"type": "STRING"}}},
+        risk_level=risk,
+    )
 
 
 class WorkspaceRiskTests(unittest.TestCase):
     def test_workspace_add_is_write_not_high_but_destructive_tools_stay_high(self):
         from tools import system_tools as T
+
         specs = {t.name: t for t in T.TOOLS}
         self.assertEqual(specs["workspace_add"].risk, "write")
         for name in ("file_trash", "close_window"):
@@ -46,7 +52,9 @@ class WorkspaceRiskTests(unittest.TestCase):
             self.assertEqual(decision.action, "confirm", str(path))
 
     def test_subfolder_of_home_is_not_broad(self):
-        decision = PolicyEngine().evaluate(_spec(), {"path": str(Path.home() / "Documents" / "proje")})
+        decision = PolicyEngine().evaluate(
+            _spec(), {"path": str(Path.home() / "Documents" / "proje")}
+        )
         self.assertEqual(decision.action, "allow")
 
     def test_tainted_context_still_forces_confirmation(self):
@@ -66,18 +74,24 @@ class HudBindingAuditTests(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         base = Path(self.dir.name)
-        # The guard refuses AppData (system temp lives there): create the project next to the tests.
-        self.projects_dir = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent)
+        # The guard refuses AppData (system temp lives there): project goes here.
+        self.projects_dir = tempfile.TemporaryDirectory(
+            dir=Path(__file__).resolve().parent
+        )
         self.addCleanup(self.projects_dir.cleanup)
         self.project = Path(self.projects_dir.name) / "proje"
         self.project.mkdir()
         self.audit_dir = base / "audit"
         self.roots: list[str] = []
         self.ws = Workspace(lambda: list(self.roots), self._store)
-        self.core = AgentCore(ToolRegistry(), threading.Event(), audit=AuditLog(self.audit_dir))
+        self.core = AgentCore(
+            ToolRegistry(), threading.Event(), audit=AuditLog(self.audit_dir)
+        )
         self.runtime = make_runtime(str(base / "rt"))
         self.addCleanup(self.runtime.close)
-        self.vm = HudViewModel(self.runtime, SimpleNamespace(), self.ws, agent_core=self.core)
+        self.vm = HudViewModel(
+            self.runtime, SimpleNamespace(), self.ws, agent_core=self.core
+        )
 
     def _store(self, roots):
         self.roots[:] = roots
@@ -85,7 +99,10 @@ class HudBindingAuditTests(unittest.TestCase):
     def events(self):
         rows = []
         for file in self.audit_dir.glob("audit-*.jsonl"):
-            rows += [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()]
+            rows += [
+                json.loads(line)
+                for line in file.read_text(encoding="utf-8").splitlines()
+            ]
         return rows
 
     def test_connecting_a_folder_from_the_hud_is_audited(self):

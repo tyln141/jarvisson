@@ -172,7 +172,7 @@ class ToolRegistrationTests(unittest.TestCase):
         spec = {t.name: t for t in T.TOOLS}
         for name in ("file_trash", "close_window"):
             self.assertEqual(spec[name].risk, "high")
-        # workspace_add: write (P0-2); broad folders still confirm via policy, see test_p0_workspace.
+        # workspace_add is write (P0-2); broad folders still confirm via policy.
         self.assertEqual(spec["workspace_add"].risk, "write")
         self.assertTrue(spec["file_read"].taints)
         self.assertEqual(spec["list_monitors"].risk, "read")
