@@ -1,3 +1,4 @@
+import asyncio
 import threading
 import unittest
 
@@ -42,7 +43,8 @@ class CoreFoundationTests(unittest.TestCase):
     def test_gateway_blocks_new_tools_after_shutdown(self):
         self.shutdown.set()
         with self.assertRaises(ToolGatewayError):
-            self.gateway.begin("demo", {"message": "ok"})
+            asyncio.run(self.gateway.admit("demo", {"message": "ok"}))
+        self.assertEqual(self.tasks.snapshot(), [])
 
 
 if __name__ == "__main__":

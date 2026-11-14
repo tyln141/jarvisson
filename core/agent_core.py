@@ -40,10 +40,6 @@ class AgentCore:
     async def admit_tool(self, name: str, args: dict[str, Any] | None = None) -> Admission:
         return await self.gateway.admit(name, args)
 
-    # Legacy synchronous entry (no policy).
-    def begin_tool(self, name: str, args: dict[str, Any] | None = None) -> str:
-        return self.gateway.begin(name, args)
-
     def finish_tool(self, task_id: str, result: Any, error: Exception | None = None) -> None:
         self.gateway.finish(task_id, result, error)
 

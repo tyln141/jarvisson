@@ -1,9 +1,8 @@
 """The single gate every tool call passes through.
 
 ``admit`` = shutdown check -> argument normalization/validation -> policy ->
-(optional HUD approval) -> task ledger entry -> audit record.  ``begin`` is
-the legacy synchronous entry (validation + ledger only, no policy) kept for
-backward compatibility; production code must use ``admit``.
+(optional HUD approval) -> task ledger entry -> audit record.  ``admit`` is
+the only entry; the former policy-free ``begin`` was removed (P2-4).
 """
 
 from __future__ import annotations
@@ -74,16 +73,6 @@ class ToolGateway:
         self.audit.record("untrusted_input", reason=reason)
 
     # ── admission ───────────────────────────────────────────────────────────
-    def begin(self, name: str, args: dict[str, Any] | None = None) -> str:
-        """Legacy: validate + ledger only (no policy, no approval)."""
-        if self.shutdown_event.is_set():
-            raise ToolGatewayError("JARVIS kapanıyor; yeni araç çağrısı kabul edilmiyor.")
-        try:
-            self.registry.validate(name, args)
-        except ToolRegistryError as exc:
-            raise ToolGatewayError(str(exc)) from exc
-        return self.task_manager.start(name, args)
-
     async def admit(self, name: str, args: dict[str, Any] | None = None) -> Admission:
         if self.shutdown_event.is_set():
             self.audit.record("tool_rejected", tool=name, reason="shutdown")
