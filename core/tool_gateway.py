@@ -111,8 +111,10 @@ class ToolGateway:
                 detail=_describe(name, clean, decision.reason),
             )
             approved = await self.broker.request(request)
+            outcome = self.broker.pop_reason(request.request_id)
             self.audit.record(
-                "approval", tool=name, request_id=request.request_id, approved=approved
+                "approval", tool=name, request_id=request.request_id,
+                approved=approved, outcome=outcome,
             )
             if not approved:
                 raise ToolGatewayError(

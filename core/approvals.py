@@ -33,16 +33,30 @@ class ApprovalBroker:
         self.requester = requester
         self.timeout_s = timeout_s
         self._pending: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}
+        self._reasons: dict[str, str] = {}
+
+    def pop_reason(self, request_id: str) -> str:
+        """Why ``request`` ended as it did (consumed once; "" if unknown).
+
+        One of: approved, denied, timeout, cancelled, no_requester,
+        ``requester_error:<ExceptionType>``.  Only the exception *type* is kept,
+        never its message (which could carry sensitive text).
+        """
+        return self._reasons.pop(request_id, "")
 
     async def request(self, req: ApprovalRequest) -> bool:
         if self.requester is None:
+            self._reasons[req.request_id] = "no_requester"
             return False  # no way to ask -> deny
         loop = asyncio.get_running_loop()
         task = asyncio.ensure_future(self.requester(req))
         self._pending[req.request_id] = (loop, task)
         try:
-            return bool(await asyncio.wait_for(task, self.timeout_s))
+            approved = bool(await asyncio.wait_for(task, self.timeout_s))
+            self._reasons[req.request_id] = "approved" if approved else "denied"
+            return approved
         except asyncio.TimeoutError:
+            self._reasons[req.request_id] = "timeout"
             return False
         except asyncio.CancelledError:
             current = asyncio.current_task()
@@ -50,8 +64,10 @@ class ApprovalBroker:
                 # The caller itself is being cancelled: propagate, do not swallow.
                 task.cancel()
                 raise
+            self._reasons[req.request_id] = "cancelled"
             return False  # only the approval was cancelled (Emergency Stop)
-        except Exception:
+        except Exception as exc:
+            self._reasons[req.request_id] = f"requester_error:{type(exc).__name__}"
             return False
         finally:
             self._pending.pop(req.request_id, None)
