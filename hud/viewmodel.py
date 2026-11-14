@@ -16,6 +16,7 @@ from core import attachments as attachments_mod
 from core.lifecycle import state_of_job
 from core.redaction import redact
 
+from . import components as components_mod
 from .resources import UNKNOWN
 
 ACTIVE = ("queued", "running")
@@ -402,6 +403,69 @@ class HudViewModel:
     def connection(self) -> dict[str, str]:
         state = str(getattr(self.ui, "_jarvis_state", "—")) if self.ui else "—"
         return {"state": state, "label": CONNECTION_LABELS.get(state, "bilinmiyor")}
+
+    def component_signals(self) -> components_mod.Signals:
+        """Real readings only; anything unreadable stays ``None`` (never guessed)."""
+        from core import features
+        from core.jobs import default_data_dir
+
+        ui = self.ui
+
+        def attr(name: str):
+            return getattr(ui, name, None) if ui is not None else None
+
+        try:
+            from app_config import has_gemini_api_key
+
+            key_present: bool | None = has_gemini_api_key()
+        except Exception:
+            key_present = None
+        try:
+            roots: int | None = len(self.workspace.roots()) if self.workspace else 0
+        except Exception:
+            roots = None
+        try:
+            tools_count: int | None = len(self.runtime.registry.names())
+        except Exception:
+            tools_count = None
+        writable, free_gb = self._storage_probe(default_data_dir())
+        return components_mod.Signals(
+            ui_state=attr("_jarvis_state"),
+            api_key_present=key_present,
+            muted=attr("muted"),
+            paused=attr("paused"),
+            workspace_roots=roots,
+            routines_enabled=features.is_enabled("routines"),
+            tools_count=tools_count,
+            tools_errors=self._tool_load_errors(),
+            storage_writable=writable,
+            storage_free_gb=free_gb,
+        )
+
+    @staticmethod
+    def _storage_probe(path) -> tuple[bool | None, float | None]:
+        import shutil
+
+        try:
+            writable = os.path.isdir(path) and os.access(path, os.W_OK)
+            free = shutil.disk_usage(path).free / 2**30 if os.path.isdir(path) else None
+            return writable, free
+        except OSError:
+            return None, None
+
+    _load_errors: int | None = None
+
+    def _tool_load_errors(self) -> int:
+        if self._load_errors is None:
+            from core.dynamic_tools import discover
+
+            self._load_errors = len(discover().errors)
+        return self._load_errors
+
+    def component_status(self) -> dict[str, Any]:
+        items = components_mod.build_components(self.component_signals())
+        overall = components_mod.overall(items)
+        return {"overall": overall, "components": items}
 
     def status(self) -> dict[str, Any]:
         budget = self.runtime.budget.status()
