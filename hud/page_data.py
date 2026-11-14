@@ -133,7 +133,8 @@ def task_detail_lines(vm, job_id: str) -> list[str]:
     lines = [
         f"Hedef: {detail['goal']}",
         f"Durum: {detail['status']} ({detail['state']})",
-        f"İlerleme: %{int(detail['progress'] * 100)}  Adımlar: {detail['steps_done']}/{len(detail['steps'])}",
+        f"İlerleme: %{int(detail['progress'] * 100)}  "
+        f"Adımlar: {detail['steps_done']}/{len(detail['steps'])}",
     ]
     lines += [f"  {s['status']:<10} {s['tool']}" for s in detail["steps"]]
     if detail["error"]:
@@ -148,12 +149,15 @@ CATEGORIES = (
 )  # fmt: skip
 
 _STATIC_CATEGORY = {
-    "get_weather": "System Tools", "shell_run": "System Tools", "open_app": "System Tools",
+    "get_weather": "System Tools",
+    "shell_run": "System Tools",
+    "open_app": "System Tools",
     "browser_control": "System Tools", "play_media": "Media Tools",
     "get_calendar_events": "Automation", "add_calendar_event": "Automation",
     "delete_calendar_event": "Automation", "get_reminders": "Automation",
     "add_reminder": "Automation", "send_whatsapp_message": "Communication",
-    "save_whatsapp_contact": "Communication", "get_youtube_channel_report": "Social Platforms",
+    "save_whatsapp_contact": "Communication",
+    "get_youtube_channel_report": "Social Platforms",
     "save_memory": "Knowledge Tools", "delete_memory": "Knowledge Tools",
     "verify_project": "Developer Tools", "analyze_project": "Developer Tools",
     "sys_info": "System Tools", "hardware_inventory": "System Tools",
@@ -162,7 +166,9 @@ _STATIC_CATEGORY = {
 _MODULE_CATEGORY = {
     "desktop_tools": "Desktop Control", "dev_tools": "Developer Tools",
     "knowledge_tools": "Knowledge Tools", "feed_tools": "Automation",
-    "routine_tools": "Automation", "skill_tools": "Automation", "briefing_tools": "Automation",
+    "routine_tools": "Automation",
+    "skill_tools": "Automation",
+    "briefing_tools": "Automation",
     "local_tools": "System Tools", "status_tools": "System Tools",
     "attachment_tools": "File Management", "agent_tools": "System Tools",
     "platform_tools": "Social Platforms",
@@ -282,7 +288,8 @@ def tools_data(vm) -> dict[str, Any]:
     if errors:
         page["notes"].append("Yüklenemeyen araç modülleri: " + ", ".join(errors))
     page["notes"].append(
-        "Test kanıtı çalışma zamanında okunamaz → Not verified (testler: python -m unittest)."
+        "Test kanıtı çalışma zamanında okunamaz → Not verified (testler: python -m "
+        "unittest)."
     )
     page["notes"].append(
         "Araç çalıştırma bu sayfadan yapılmaz; riskli çalıştırma onay akışından geçer."
@@ -357,7 +364,8 @@ def logs_data(
         )
     ]
     page["notes"].append(
-        "Yalnızca son 2 günlük dosya okunur. Tarih filtresi henüz yok (Not implemented)."
+        "Yalnızca son 2 günlük dosya okunur. Tarih filtresi henüz yok (Not "
+        "implemented)."
     )
     return page
 
@@ -449,7 +457,8 @@ def ai_core_data(vm) -> dict[str, Any]:
         "Maliyet tahmini ve istek/hata sayısı: Data unavailable (izlenmiyor)."
     )
     page["notes"].append(
-        "Bağlantı testi gerçek API çağrısıdır → ayrı onay gerekir; bu sayfadan çalıştırılmaz."
+        "Bağlantı testi gerçek API çağrısıdır → ayrı onay gerekir; bu sayfadan "
+        "çalıştırılmaz."
     )
     page["notes"].append(
         "Anahtar ekleme/değiştirme/silme Settings sayfasında olacak (Aşama C)."
@@ -504,7 +513,8 @@ def workspace_data(vm) -> dict[str, Any]:
         )
     )
     page["notes"].append(
-        "Hassas dosyalar (.env, anahtar, sertifika) ve çalışma alanı dışı yollar reddedilir."
+        "Hassas dosyalar (.env, anahtar, sertifika) ve çalışma alanı dışı yollar "
+        "reddedilir."
     )
     return page
 
@@ -533,7 +543,8 @@ def knowledge_data(vm) -> dict[str, Any]:
         )
     )
     page["notes"].append(
-        "İndeksleme/yeniden indeksleme sohbetten kb_index aracıyla yapılır (bu sayfada düğme yok: Not implemented)."
+        "İndeksleme/yeniden indeksleme sohbetten kb_index aracıyla yapılır (bu sayfada "
+        "düğme yok: Not implemented)."
     )
     page["notes"].append(
         "Son indeks zamanı ve hata durumu kayıtlı değil → Data unavailable."
@@ -583,7 +594,8 @@ def memory_data(vm, query: str = "") -> dict[str, Any]:
         ),
     ]
     page["notes"].append(
-        "API anahtarı, parola ve sır benzeri değerler hafızaya yazılmaz; gösterimde maskelenir."
+        "API anahtarı, parola ve sır benzeri değerler hafızaya yazılmaz; gösterimde "
+        "maskelenir."
     )
     return page
 
@@ -646,7 +658,8 @@ def routines_data(vm) -> dict[str, Any]:
     ]
     if not enabled:
         page["notes"].append(
-            "Zamanlayıcı kapalı: onaylı rutinler de ÇALIŞMAZ. Açmak için JARVIS_FEATURE_ROUTINES=1."
+            "Zamanlayıcı kapalı: onaylı rutinler de ÇALIŞMAZ. Açmak için "
+            "JARVIS_FEATURE_ROUTINES=1."
         )
     page["notes"].append(
         "Takvim görünümü ve çalışma geçmişi tablosu henüz yok (Not implemented)."
@@ -697,7 +710,8 @@ def agents_data(vm) -> dict[str, Any]:
         ),
     ]
     page["notes"].append(
-        "Ajan kartı/sayacı uydurulmaz. Ajan eklendiğinde runtime.agents üzerinden listelenir."
+        "Ajan kartı/sayacı uydurulmaz. Ajan eklendiğinde runtime.agents üzerinden "
+        "listelenir."
     )
     return page
 

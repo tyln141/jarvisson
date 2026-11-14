@@ -18,7 +18,12 @@ class NavItem:
 
 
 # Pages that exist today.  Update together with the page builders.
-IMPLEMENTED_PAGES = frozenset({"command_center"})
+IMPLEMENTED_PAGES = frozenset(
+    {
+        "command_center", "tasks", "tools", "activity_logs", "ai_core",
+        "workspace", "knowledge_base", "memory", "routines", "agents",
+    }
+)  # fmt: skip
 
 _ITEMS = (
     ("command_center", "Command Center", "Ana kontrol ve özet"),

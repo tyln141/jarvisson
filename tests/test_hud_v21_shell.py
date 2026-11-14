@@ -46,7 +46,7 @@ class ShellTests(SingleWindowBase):
         self.assertEqual(len(_toplevels(self.ui.root)), before)
 
     def test_unbuilt_pages_say_not_implemented_and_show_no_fake_data(self):
-        self.center.show_page("agents")
+        self.center.show_page("settings")
         texts = []
 
         def walk(w):
@@ -55,13 +55,13 @@ class ShellTests(SingleWindowBase):
             for c in w.winfo_children():
                 walk(c)
 
-        walk(self.center.pages["agents"])
+        walk(self.center.pages["settings"])
         joined = " ".join(texts)
         self.assertIn("Not implemented", joined)
         self.assertNotRegex(joined, r"\d+\s*(Running|Active)")
 
     def test_unbuilt_menu_entries_are_marked_in_the_nav(self):
-        agents = str(self.center.nav_buttons["agents"].cget("text"))
+        agents = str(self.center.nav_buttons["settings"].cget("text"))
         built = str(self.center.nav_buttons["command_center"].cget("text"))
         self.assertIn("yakında", agents)
         self.assertNotIn("yakında", built)

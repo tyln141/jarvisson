@@ -16,6 +16,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from . import nav, theme
+from .pages import PageManager
 from .preview import PreviewController, describe_monitor, mss_grabber
 from .resources import format_resources
 from .viewmodel import HudViewModel, parse_drop_paths
@@ -206,11 +207,26 @@ class ControlCenter:
         self.entry = tk.Entry(bar, bg=BG, fg=TEXT, insertbackground=CYAN, relief="flat", font=("Segoe UI", 11))
         self.entry.pack(side="left", fill="x", expand=True, padx=10, pady=10)
         self.entry.bind("<Return>", self._submit)
+        # Emergency Stop: far right, filled red, larger than every other control and
+        # separated by a gap + divider.  ONE click (or F12) runs it at once: no
+        # delay, no modal, no second confirmation.
+        self.stop_button = tk.Button(
+            bar, text="⏹  ACİL DURDUR  (F12)", command=self._emergency_stop,
+            bg=theme.DANGER, fg="#2A0509", activebackground="#FF8A93",
+            activeforeground="#2A0509", relief="flat", bd=0, cursor="hand2",
+            font=(theme.FONT, 12, "bold"), padx=26, pady=12)
+        self.stop_button.pack(side="right", padx=(16, 10), pady=8)
+        self.stop_divider = tk.Frame(bar, bg=theme.EDGE, width=2)
+        self.stop_divider.pack(side="right", fill="y", padx=(28, 0), pady=6)
         for text, cmd, colour in (("Mikrofon", self.on_mute, CYAN), ("Duraklat", self.on_pause, CYAN),
                                   ("Dosya ekle", self._pick_files, CYAN),
-                                  ("Proje bağla", self._connect_project, CYAN), ("ACİL DURDUR", self.on_stop, RED)):
+                                  ("Proje bağla", self._connect_project, CYAN)):
             tk.Button(bar, text=text, command=cmd or (lambda: None), bg=EDGE, fg=colour, relief="flat",
                       font=("Segoe UI Semibold", 9)).pack(side="left", padx=4, pady=10)
+        self.win.bind("<F12>", lambda _e: self._emergency_stop())
+        self.page_manager = PageManager(
+            self.win, self.page_host, self.vm, self.pages,
+            on_connect_project=self._connect_project)
         self._build_placeholder_pages()
         self.show_page(nav.DEFAULT_PAGE)
         self._enable_drop()
@@ -282,6 +298,9 @@ class ControlCenter:
             else:
                 page.grid_remove()
         self.current_page = key
+        manager = getattr(self, "page_manager", None)
+        if manager is not None and key in manager.data_pages:
+            manager.refresh(key, force=True)
         for name, button in self.nav_buttons.items():
             item = nav.item(name)
             built = item is not None and item.implemented
@@ -302,6 +321,15 @@ class ControlCenter:
         lines = getattr(self, "_component_lines", [])
         messagebox.showinfo("Sistem durumu (bileşen bazlı)",
                             "\n".join(lines) or "Veri yok", parent=self.win)
+
+    def _emergency_stop(self) -> None:
+        """Immediate: no confirmation, no delay, never raises into Tk."""
+        if self.on_stop is None:
+            return
+        try:
+            self.on_stop()
+        except Exception as exc:  # the stop path must not break the HUD
+            self.status.config(text=f"Acil durdurma hatası: {type(exc).__name__}", fg=RED)
 
     # ── pending approvals (HUD click is the only approval channel) ───────────
     def _build_approval_banner(self) -> None:
@@ -638,6 +666,7 @@ class ControlCenter:
         self.res_label.config(text=format_resources(s["resources"]),
                               fg=AMBER if s["resources"].get("stale") else MUTED)
         self._refresh_health()
+        self.page_manager.refresh(self.current_page)
         self._update_preview()
 
     @staticmethod

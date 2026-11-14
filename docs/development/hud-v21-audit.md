@@ -97,3 +97,28 @@ Not: `tests/test_hud_phase4.py::test_close_stops_sampler_preview_and_timers_and_
 belirli modül kombinasyonlarında (`test_single_window test_p0_approval test_hud test_hud_phase4
 test_p0_startup` birlikte) başka testlerin sızdırdığı `hud-resources` thread'i yüzünden düşer;
 bu aşamadan bağımsız (değişiklik stash'lenince de düşüyor). Tam suite sırasında geçer.
+
+## 5. Aşama B durumu (wp/hud-v21-shell)
+Yapıldı: `hud/page_data.py` (Tk'siz, gerçek kaynak), `hud/pages.py` (Tk renderer + sayfa kontrolleri),
+`core/audit.read_events` (güvenli alanlı denetim okuyucu; argümanlar gösterilmez).
+
+| Sayfa | Gerçek veri kaynağı | Sayfadaki kontroller |
+|---|---|---|
+| Tasks | `JobStore` + `Orchestrator` (`active/queued/recoverable/previous_tasks`, `task_detail`) | Duraklat/Devam, İptal (mevcut VM eylemleri) |
+| Tools | `ToolRegistry` (risk, taint) + `discover()` modül haritası + `PolicyEngine` (onay) + `TaskHistory` (son kullanım/hata) | yok (çalıştırma yok) |
+| Activity Logs | `AuditLog` JSONL (son 2 gün) | olay/risk/araç filtresi |
+| AI Core | `KNOWN_PROVIDERS` kataloğu, `has_gemini_api_key` (yalnızca var/yok), `ModelRouter`, `BudgetManager`, Live kullanım gözlemi | yok (anahtar yönetimi Settings'te) |
+| Workspace | `Workspace.roots/list_dir`, `AttachmentStore` | Proje bağla, etkinleştir, bağlantıyı kaldır |
+| Knowledge Base | `knowledge.db` (`KnowledgeBase.status`; DB yoksa oluşturulmaz) | yok |
+| Memory | `MemoryStore` (global + aktif proje) | Ara, Onayla, Sil (onaylı) |
+| Routines | `RoutineStore` + `features.routines` | Onayla, Durdur, Sil |
+| Agents | `JobRunner.limits` + iş deposu (lane'ler); `runtime.agents` varsa listelenir | yok |
+
+Acil durdur: tek tıkla ve F12 ile anında; gecikme/modal/ek onay yok; kırmızı dolgulu, en büyük
+kontrol, en sağda, bölücü + boşlukla diğer kontrollerden ayrı. (Önceki kodda klavye kestirmesi yoktu
+-- F12 bu aşamada eklendi; ui.py'deki Esc eski pencerede kapatmadır, dokunulmadı.)
+
+Kalanlar: Settings (Aşama C); Tasks öncelik değiştirme/tekrarla; KB yeniden indeksleme düğmesi;
+Activity Logs tarih filtresi; Routines takvim/geçmiş; AI Core bağlantı testi (ayrı onay).
+Gerçek makinede doğrulanmadı: görsel hizalama, tablo okunabilirliği, DPI/çift monitör, F12'nin
+gerçek klavyede/odak durumlarında davranışı, gerçek `_on_stop_command` zincirinin HUD'dan tetiklenmesi.

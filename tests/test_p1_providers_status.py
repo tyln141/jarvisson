@@ -20,9 +20,17 @@ class ProvidersStatusTests(unittest.TestCase):
         for path in files:
             with self.subTest(path=path.name):
                 text = path.read_text(encoding="utf-8")
-                self.assertNotIn("core.providers", text)
                 self.assertNotIn("import providers", text)
                 self.assertNotIn("ProviderRouter", text)
+                if path.name == "page_data.py":
+                    # HUD V2.1 only READS the static provider catalogue so the
+                    # AI Core page can say "Not implemented"; no routing.
+                    self.assertEqual(
+                        text.count("core.providers"),
+                        text.count("from core.providers import KNOWN_PROVIDERS"),
+                    )
+                else:
+                    self.assertNotIn("core.providers", text)
 
     def test_the_agent_is_not_told_providers_exist(self):
         prompt = (ROOT / "core" / "prompt.txt").read_text(encoding="utf-8")
