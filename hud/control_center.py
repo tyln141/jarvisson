@@ -17,6 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from . import nav, theme
 from .pages import PageManager
+from .settings_page import SettingsPage
 from .preview import PreviewController, describe_monitor, mss_grabber
 from .resources import format_resources
 from .viewmodel import HudViewModel, parse_drop_paths
@@ -40,6 +41,16 @@ def pick_monitor_geometry(monitors, width: int = 1280, height: int = 780, prefer
     return f"{width}x{height}+{x}+{y}"
 
 
+def _prefer_secondary() -> bool:
+    """Settings > General 'hud_prefer_secondary' (default: True)."""
+    try:
+        from app_config import get_app_config_value
+
+        return bool(get_app_config_value("hud_prefer_secondary", True))
+    except Exception:
+        return True
+
+
 class ControlCenter:
     def __init__(self, root: tk.Misc, vm: HudViewModel, *, on_command=None, on_stop=None, on_mute=None,
                  on_pause=None, on_connect_project=None, monitors_provider=None,
@@ -57,7 +68,11 @@ class ControlCenter:
         self.win = tk.Toplevel(root)
         self.win.title("JARVIS — Kontrol Merkezi")
         self.win.configure(bg=BG)
-        self.win.geometry(pick_monitor_geometry(self.monitors_provider()))
+        self.win.geometry(
+            pick_monitor_geometry(
+                self.monitors_provider(), prefer_secondary=_prefer_secondary()
+            )
+        )
         self.win.minsize(980, 620)
         self._phase = 0.0
         self._after = None
@@ -227,6 +242,10 @@ class ControlCenter:
         self.page_manager = PageManager(
             self.win, self.page_host, self.vm, self.pages,
             on_connect_project=self._connect_project)
+        self.settings_page = SettingsPage(
+            self.page_host, self.vm, monitors_provider=self.monitors_provider,
+            on_move_monitor=self.move_to_monitor)
+        self.pages["settings"] = self.settings_page
         self._build_placeholder_pages()
         self.show_page(nav.DEFAULT_PAGE)
         self._enable_drop()
@@ -298,6 +317,8 @@ class ControlCenter:
             else:
                 page.grid_remove()
         self.current_page = key
+        if key == "settings":
+            self.settings_page.ensure_loaded()
         manager = getattr(self, "page_manager", None)
         if manager is not None and key in manager.data_pages:
             manager.refresh(key, force=True)

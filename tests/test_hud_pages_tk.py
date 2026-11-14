@@ -64,12 +64,11 @@ class PageRenderTests(PagesBase):
                 self.assertTrue(page.winfo_ismapped())
                 self.assertTrue(str(page.title.cget("text")))
 
-    def test_only_settings_is_still_a_placeholder(self):
-        pending = [i.key for i in nav.NAV_ITEMS if not i.implemented]
-        self.assertEqual(pending, ["settings"])
+    def test_no_page_is_a_placeholder_any_more(self):
+        self.assertEqual([i.key for i in nav.NAV_ITEMS if not i.implemented], [])
         for item in nav.NAV_ITEMS:
             text = str(self.center.nav_buttons[item.key].cget("text"))
-            self.assertEqual("yakında" in text, item.key == "settings")
+            self.assertNotIn("yakında", text)
 
     def test_unchanged_data_does_not_rebuild_the_tables(self):
         page = self.open("tools")

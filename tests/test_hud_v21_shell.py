@@ -45,8 +45,9 @@ class ShellTests(SingleWindowBase):
             self.assertEqual(self.mapped_pages(), [item.key])
         self.assertEqual(len(_toplevels(self.ui.root)), before)
 
-    def test_unbuilt_pages_say_not_implemented_and_show_no_fake_data(self):
+    def test_settings_marks_missing_backends_not_implemented_with_no_fake_data(self):
         self.center.show_page("settings")
+        self.center.settings_page.show_section("voice")
         texts = []
 
         def walk(w):
@@ -61,10 +62,11 @@ class ShellTests(SingleWindowBase):
         self.assertNotRegex(joined, r"\d+\s*(Running|Active)")
 
     def test_unbuilt_menu_entries_are_marked_in_the_nav(self):
-        agents = str(self.center.nav_buttons["settings"].cget("text"))
-        built = str(self.center.nav_buttons["command_center"].cget("text"))
-        self.assertIn("yakında", agents)
-        self.assertNotIn("yakında", built)
+        # Every page exists now; the "yakında" marker only applies to unbuilt ones.
+        for item in nav.NAV_ITEMS:
+            text = str(self.center.nav_buttons[item.key].cget("text"))
+            self.assertEqual("yakında" in text, not item.implemented)
+        self.assertTrue(all(i.implemented for i in nav.NAV_ITEMS))
 
     def test_selected_menu_is_highlighted(self):
         self.center.show_page("tools")

@@ -122,3 +122,28 @@ Kalanlar: Settings (Aşama C); Tasks öncelik değiştirme/tekrarla; KB yeniden 
 Activity Logs tarih filtresi; Routines takvim/geçmiş; AI Core bağlantı testi (ayrı onay).
 Gerçek makinede doğrulanmadı: görsel hizalama, tablo okunabilirliği, DPI/çift monitör, F12'nin
 gerçek klavyede/odak durumlarında davranışı, gerçek `_on_stop_command` zincirinin HUD'dan tetiklenmesi.
+
+## 6. Aşama C durumu (Settings)
+
+Tk'siz model `hud/settings_model.py` (şema + kalıcılık), form `hud/settings_page.py`, gerçek-cihaz
+yardımcıları `hud/device_tools.py`. Sol: 9 bölüm; sağ: seçilen bölümün kartları (açıklama + durum
+rozeti: Working / Restart required / Not implemented / Unavailable). Kaydet / Varsayılana Dön / İptal;
+kaydedilmemiş değişiklik `●` ile işaretlenir.
+
+| Bölüm | Gerçek kaynak | Notlar |
+|---|---|---|
+| General | `config.json` (`preferred_editors`, `hud_prefer_secondary`), `features` | dil: Not implemented |
+| Appearance | tema belirteçleri (salt okunur) | açık tema / yazı boyutu: Not implemented (Aşama E) |
+| AI & API | DPAPI (`gemini_api_key`, `youtube_api_key`), `youtube_channel_handle` | anahtar yazma-yalnız; bağlantı testi onaylı gerçek çağrı |
+| Voice | `voice`, `audio_mode`, `features.mic_release_on_pause` | cihaz seçimi: Not implemented; mikrofon/hoparlör testi onaylı |
+| Location | `engines.local.profile` (`location`) | OS konum erişimi yok; elle giriş; silme onaylı |
+| Devices & Monitors | `engines.system.monitors.list_monitors`, PyAudio listeleme (akış açmaz) | pencereyi monitöre taşı |
+| Security | `autonomy` (yalnız L0/L1), `features.strict_writes`; salt okunur policy/audit | Windows başlangıç: Not implemented (okuma-yalnız kayıt durumu) |
+| Integrations | `youtube_oauth_client_id`, DPAPI `youtube_oauth_client_secret`, `features.feed_network` | OAuth akışı bu aşamada yok |
+| Diagnostics & About | VM bileşen durumu, feature kaynakları, yollar | salt okunur |
+
+Değişmezler: sır değeri hiçbir widget'a/loga/audit'e yazılmaz (audit yalnız anahtar adları);
+geçersiz toplu kayıt hiçbir şey yazmaz; UI otonomiyi L2+ yapamaz; policy/audit kapatılamaz;
+sayfa ilk gösterimde okur (UI-only modda depo okunmaz).
+Gerçek makinede doğrulanmadı: mikrofon/hoparlör testleri, Gemini bağlantı testi, ses cihazı listesi,
+çift monitörde taşıma, DPI/pencere küçültme görünümü, yeniden başlatmada geri yükleme (gerçek DPAPI).

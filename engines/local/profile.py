@@ -39,6 +39,11 @@ def _valid(data: dict) -> LocationProfile | None:
         return None
 
 
+def parse_profile(data: dict) -> LocationProfile | None:
+    """Validated profile from raw data, or None when invalid."""
+    return _valid(data)
+
+
 def _default_reader() -> dict:
     from app_config import get_app_config_value
 

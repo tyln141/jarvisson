@@ -21,7 +21,7 @@ class NavItem:
 IMPLEMENTED_PAGES = frozenset(
     {
         "command_center", "tasks", "tools", "activity_logs", "ai_core",
-        "workspace", "knowledge_base", "memory", "routines", "agents",
+        "workspace", "knowledge_base", "memory", "routines", "agents", "settings",
     }
 )  # fmt: skip
 
