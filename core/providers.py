@@ -1,7 +1,11 @@
 """LLM provider abstraction (Phase 8): fallback chains, health cooldown, egress gate.
 
-Only Gemini is implemented today; the other providers are catalogued but NOT implemented and
-cannot be enabled without a user decision and a stored key. Rules enforced here:
+STATUS: library + tests only, NOT wired into the runtime (``core/runtime.py`` builds
+``LLMClient`` with its default Gemini backend). Only Gemini is implemented and it is already
+reached through ``LLMClient``; the other providers are catalogued but NOT implemented and
+cannot be enabled without a user decision and a stored key, so routing through this module
+would add no capability today.  See docs/development/providers-status.md.
+Rules enforced here (when it is used):
 
 * a provider is used only if the user enabled it, it is healthy and not cooling down
 * an external provider never receives text that looks like a secret/API key
