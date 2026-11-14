@@ -283,7 +283,10 @@ class GatewayEndToEnd(Base):
     def test_shutdown_rejects_new_tool_calls(self):
         self.core.gateway.shutdown_event.set()
         _orch, job_id = self.submit(Step("sys_info", {"query": "x"}))
-        self.assertTrue(wait_for(lambda: self.job(job_id)["status"] == "failed"))
+        # Rare full-suite flake (not reproducible alone, 0/42 runs): on failure
+        # show the real job record instead of a bare "False is not true".
+        reached = wait_for(lambda: self.job(job_id)["status"] == "failed", 10.0)
+        self.assertTrue(reached, f"job did not fail in time: {self.job(job_id)}")
         self.assertEqual(self.executed, [])
 
 

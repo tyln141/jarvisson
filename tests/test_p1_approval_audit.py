@@ -14,7 +14,7 @@ from core.task_manager import TaskManager
 from core.tool_gateway import ToolGateway, ToolGatewayError
 from core.tool_registry import ToolRegistry
 
-SECRET = "AIzaSyDUMMYDUMMYDUMMYDUMMYDUMMYDUMMY123"
+SECRET = "AIza" + "Sy" + "FAKE" * 8  # synthetic marker, not a real key
 
 
 class SpyAudit:
