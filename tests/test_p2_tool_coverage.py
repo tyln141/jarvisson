@@ -122,7 +122,7 @@ class RegistryIntegrityTests(unittest.TestCase):
         for name in self.static + self.dynamic:
             if name in STATIC_RISK or name in EXERCISED_HERE:
                 continue
-            pattern = re.compile(r"\b%s\b" % re.escape(name))
+            pattern = re.compile(r"\b" + re.escape(name) + r"\b")
             if not any(pattern.search(text) for text in sources.values()):
                 uncovered.append(name)
         self.assertEqual(
