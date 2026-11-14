@@ -16,7 +16,7 @@ Ruff 0.16.7 (`ruff.toml`: E, F, B, S, UP; `backups`, `reports`, `data`, `örnek 
 |---|---|---|---|
 | S1-02 (2026-11-11) | 1182 | 140 | ESKİ; o günkü kapsam (testler dahil değildi). Karşılaştırmada kullanma |
 | P0 öncesi (`0291aa1`) | **2041** | **140** | CLAUDE.md'deki geçerli taban; aşılmamalı |
-| P2 sonu (2026-11-14) | **2034** | **140** | Gerçek güncel ölçüm; 1808 'E501' satır uzunluğu |
+| P2 sonu (2026-11-14) | **2033** | **140** | Gerçek güncel ölçüm; 1808 'E501' satır uzunluğu |
 
 Kural: sayılar **P0 öncesi tabanı (2041 / 140)** aşmamalı. Yeni dosyalar temiz yazılır;
 toplu `ruff --fix` yapılmaz. Eski 1182 sayısı, ölçüm kapsamı değiştiği (testler dahil)
