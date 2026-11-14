@@ -7,6 +7,7 @@ Alp Ünlü tarafından yapılmıştır — @alppunlu
 import os, time, math, random, threading, queue
 import subprocess
 import tkinter as tk
+from tkinter import messagebox
 from collections import deque
 from pathlib import Path
 import psutil
@@ -1417,6 +1418,16 @@ class JarvisUI:
 
     def dismiss_approval(self, request_id: str):
         self._dispatch_ui(self._dismiss_approval_now, request_id)
+
+    def report_fatal(self, text: str):
+        """Startup failures must be visible: no window may be the only symptom."""
+        self._dispatch_ui(self._report_fatal_now, text)
+
+    def _report_fatal_now(self, text: str):
+        try:
+            messagebox.showerror("JARVIS", text, parent=self.root)
+        except Exception as exc:
+            print(f"[UI] Hata penceresi gösterilemedi: {type(exc).__name__}")
 
     def resolve_approval(self, request_id: str, approved: bool) -> bool:
         """Answer a pending approval from a HUD click (Control Center banner).

@@ -39,6 +39,16 @@ def _config_features() -> dict:
         return {}
 
 
+def source(name: str, *, config_reader: Callable[[], dict] | None = None) -> str:
+    """Where ``is_enabled(name)`` gets its answer: "env", "config" or "default"."""
+    env_value = os.environ.get(f"JARVIS_FEATURE_{name.upper()}", "").strip().lower()
+    if env_value in _FALSE or env_value in _TRUE:
+        return "env"
+    if isinstance((config_reader or _config_features)().get(name), bool):
+        return "config"
+    return "default"
+
+
 def is_enabled(name: str, *, config_reader: Callable[[], dict] | None = None) -> bool:
     env_value = os.environ.get(f"JARVIS_FEATURE_{name.upper()}", "").strip().lower()
     if env_value in _FALSE:

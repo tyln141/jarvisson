@@ -1713,11 +1713,56 @@ def _open_control_center(ui: JarvisUI, jarvis, single_window: bool = False) -> N
     except Exception as exc:
         print(f"[HUD] Kontrol Merkezi açılamadı: {type(exc).__name__}: {exc}")
         if single_window:
-            # No other window exists here; do not leave an invisible app running.
+            # No other window exists here; do not leave an invisible app running,
+            # and tell the user why it is closing (type only: no request details).
+            report = getattr(ui, "report_fatal", None)
+            if report is not None:
+                report(f"Kontrol Merkezi açılamadı ({type(exc).__name__}). "
+                       "Uygulama kapatılıyor.")
             ui._shutdown()
 
 
 ENGINE_JOIN_TIMEOUT = 5.0
+
+_UI_MODE_SOURCE = {
+    "env": "ortam değişkeni JARVIS_FEATURE_CONTROL_CENTER",
+    "config": "kullanıcı ayarı features.control_center",
+    "default": "varsayılan",
+}
+
+
+def _ui_mode_text(single_window: bool) -> str:
+    """Which window mode runs and why (answers "why do I see the old/new window?")."""
+    mode = ("Kontrol Merkezi (tek pencere)" if single_window
+            else "eski Voice Core penceresi (geri alma modu)")
+    return f"{mode}; kaynak: {_UI_MODE_SOURCE[features.source('control_center')]}"
+
+
+def _fail_startup(ui, what: str, exc: Exception) -> None:
+    """A startup failure must be visible and end the app: never an invisible process."""
+    name = type(exc).__name__  # type only: the message may carry request details
+    print(f"[JARVIS] {what}: {name}")
+    ui.write_log(f"ERR: {what} ({name}). Uygulama kapatılıyor.")
+    ui.report_fatal(f"{what} ({name}). Uygulama kapatılıyor.")
+    ui._dispatch_ui(ui._shutdown)
+
+
+def _start_engine(ui, holder: dict, single_window: bool) -> None:
+    """Engine thread body: API key -> JarvisLive -> Control Center -> Live loop."""
+    if not ui.wait_for_api_key():
+        return
+    try:
+        jarvis = JarvisLive(ui)
+    except Exception as exc:
+        _fail_startup(ui, "Ses motoru başlatılamadı", exc)
+        return
+    holder["instance"] = jarvis
+    mode = _ui_mode_text(single_window)
+    print(f"[JARVIS] Arayüz: {mode}")
+    ui.write_log(f"SYS: Arayüz: {mode}")
+    if single_window:
+        ui._dispatch_ui(_open_control_center, ui, jarvis, True)
+    _run_engine(ui, jarvis)
 
 
 def _run_engine(ui, jarvis) -> None:
@@ -1761,13 +1806,7 @@ def main():
     ui.on_shutdown = request_shutdown
 
     def runner():
-        if not ui.wait_for_api_key():
-            return
-        jarvis = JarvisLive(ui)
-        jarvis_holder["instance"] = jarvis
-        if single_window:
-            ui._dispatch_ui(_open_control_center, ui, jarvis, True)
-        _run_engine(ui, jarvis)
+        _start_engine(ui, jarvis_holder, single_window)
 
     engine = threading.Thread(target=runner, daemon=True, name="JarvisEngine")
     engine.start()
