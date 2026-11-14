@@ -46,3 +46,55 @@ class AuditLog:
             if not self._warned:
                 self._warned = True
                 print(f"[Audit] Yazılamadı: {type(exc).__name__}: {exc}")
+
+
+# Fields the HUD may show.  ``args`` is deliberately excluded: it can hold paths
+# and private content even after redaction.
+SAFE_FIELDS = ("ts", "event", "tool", "risk", "action", "approved", "outcome", "request_id", "task_id")
+_REASON_EVENTS = {"policy", "approval", "tool_rejected", "grant_used", "grants_revoked"}
+
+
+def read_events(
+    directory: Path | None = None,
+    *,
+    limit: int = 200,
+    days: int = 2,
+    event: str | None = None,
+    tool: str | None = None,
+    risk: str | None = None,
+) -> list[dict[str, Any]]:
+    """Newest-first, display-safe audit entries from the last ``days`` log files.
+
+    Unreadable or malformed lines are skipped; a missing directory gives ``[]``.
+    """
+    root = Path(directory) if directory else default_audit_dir()
+    try:
+        files = sorted(root.glob("audit-*.jsonl"), reverse=True)[: max(1, days)]
+    except OSError:
+        return []
+    rows: list[dict[str, Any]] = []
+    for path in files:
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            try:
+                raw = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(raw, dict):
+                continue
+            if event and raw.get("event") != event:
+                continue
+            if tool and tool.lower() not in str(raw.get("tool", "")).lower():
+                continue
+            if risk and raw.get("risk") != risk:
+                continue
+            row = {k: raw[k] for k in SAFE_FIELDS if k in raw}
+            if raw.get("event") in _REASON_EVENTS and raw.get("reason"):
+                row["reason"] = redact(str(raw["reason"]), max_str=160)
+            rows.append(row)
+            if len(rows) >= limit:
+                return rows
+    return rows

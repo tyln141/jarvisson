@@ -19,6 +19,7 @@ from core.redaction import redact
 from . import components as components_mod
 from .resources import UNKNOWN
 
+NOT_VERIFIED_TEXT = "Not verified"
 ACTIVE = ("queued", "running")
 STATUS_TR = {"queued": "sırada", "running": "çalışıyor", "completed": "tamamlandı", "failed": "başarısız",
              "cancelled": "iptal", "interrupted": "yarıda kaldı"}
@@ -457,15 +458,112 @@ class HudViewModel:
 
     def _tool_load_errors(self) -> int:
         if self._load_errors is None:
-            from core.dynamic_tools import discover
-
-            self._load_errors = len(discover().errors)
-        return self._load_errors
+            self._discovery()
+        return self._load_errors or 0
 
     def component_status(self) -> dict[str, Any]:
         items = components_mod.build_components(self.component_signals())
         overall = components_mod.overall(items)
         return {"overall": overall, "components": items}
+
+    # ── page helpers (HUD V2.1 phase B); real sources only ───────────────────
+    _modules: dict[str, str] | None = None
+    _load_error_names: list[str] | None = None
+
+    def _discovery(self) -> None:
+        from core.dynamic_tools import discover
+
+        report = discover()
+        self._modules = {t.name: t.handler.__module__.rsplit(".", 1)[-1] for t in report.tools}
+        self._load_error_names = sorted(report.errors)
+        self._load_errors = len(report.errors)
+
+    def tool_modules(self) -> dict[str, str]:
+        if self._modules is None:
+            self._discovery()
+        return self._modules or {}
+
+    def tool_load_error_names(self) -> list[str]:
+        if self._load_error_names is None:
+            self._discovery()
+        return self._load_error_names or []
+
+    def audit_dir(self):
+        core = getattr(self.agent_core, "audit", None)
+        directory = getattr(core, "directory", None)
+        if directory is not None:
+            return directory
+        from core.audit import default_audit_dir
+
+        return default_audit_dir()
+
+    def workspace_listing(self, limit: int = 40) -> tuple[list[str], str]:
+        """(entries, note). Entries come from the guarded Workspace; never raises."""
+        if self.workspace is None or not self.workspace.roots():
+            return [], "Bağlı klasör yok."
+        try:
+            return self.workspace.list_dir(".", limit), ""
+        except Exception as exc:
+            return [], f"Unavailable: klasör okunamadı ({type(exc).__name__})."
+
+    def attachment_rows(self) -> list[dict[str, Any]]:
+        try:
+            return [{"id": a.id, "name": a.name, "kind": a.kind, "size": a.size,
+                     "note": a.note or ""} for a in self.attachment_store.list()]
+        except Exception:
+            return []
+
+    def knowledge_rows(self) -> list[dict[str, Any]] | None:
+        """Per-scope counts; ``None`` when the index cannot be read.  Never creates the DB."""
+        from core.jobs import default_data_dir
+        from core.knowledge import KnowledgeBase
+
+        path = default_data_dir() / "knowledge.db"
+        if not path.exists():
+            return []
+        scopes = []  # the knowledge base only has project scopes
+        active = self.runtime.active_scope()
+        if active.startswith("project:"):
+            scopes.append(active)
+        try:
+            kb = KnowledgeBase(path)
+        except Exception:
+            return None
+        try:
+            return [{"scope": s, **kb.status(s)} for s in scopes]
+        except Exception:
+            return None
+        finally:
+            kb.close()
+
+    def lane_rows(self) -> list[dict[str, Any]]:
+        try:
+            limits = dict(self.runtime.jobs.limits)
+            running = self.runtime.store.list("running", 500)
+            queued = self.runtime.store.list("queued", 500)
+        except Exception:
+            return []
+        rows = []
+        for lane, limit in sorted(limits.items()):
+            rows.append({"lane": lane, "limit": limit,
+                         "running": sum(1 for r in running if (r.get("resource") or "default") == lane),
+                         "queued": sum(1 for r in queued if (r.get("resource") or "default") == lane)})
+        return rows
+
+    def registered_agents(self) -> list[dict[str, str]]:
+        """Future extension point: ``runtime.agents`` (none exists today -> [])."""
+        raw = getattr(self.runtime, "agents", None)
+        if not raw:
+            return []
+        rows = []
+        for agent in raw:
+            data = agent if isinstance(agent, dict) else vars(agent)
+            rows.append({
+                "name": str(data.get("name", "?")),
+                "state": str(data.get("state", NOT_VERIFIED_TEXT)),
+                "task": str(data.get("task", "")),
+            })
+        return rows
 
     def status(self) -> dict[str, Any]:
         budget = self.runtime.budget.status()
