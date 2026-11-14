@@ -65,9 +65,24 @@ def external_effect_reason(name: str, args: dict[str, Any]) -> str:
         return "WhatsApp mesajı otomatik gönderilecek"
     if name.startswith("delete_"):
         return "Kalıcı silme işlemi"
+    if name == "save_whatsapp_contact" and _contact_number_changes(args):
+        return "Kayıtlı bir kişinin telefon numarası değiştirilecek"
     if name == "workspace_add" and _is_broad_folder(str(args.get("path", ""))):
         return "Geniş kapsamlı klasör (kullanıcı klasörü veya üstü) bağlanacak"
     return ""
+
+
+def _contact_number_changes(args: dict[str, Any]) -> bool:
+    """True when saving would replace an existing contact's number (fail-closed)."""
+    try:
+        from actions.whatsapp import contact_change_kind
+
+        kind = contact_change_kind(
+            str(args.get("display_name", "")), str(args.get("phone_number", ""))
+        )
+    except Exception:
+        return True  # cannot tell: ask
+    return kind == "change"
 
 
 def _is_broad_folder(path: str) -> bool:

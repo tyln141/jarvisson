@@ -141,6 +141,26 @@ def _find_contact(recipient_name: str) -> dict | None:
     return best_match
 
 
+def contact_change_kind(display_name: str, phone_number: str) -> str:
+    """"new" | "same" | "change" for a save_whatsapp_contact call.
+
+    "change" = the name already exists with a different (or unreadable) number.
+    An invalid *new* number is reported as "same": the save itself will refuse it.
+    """
+    existing = _load_contacts().get(_contact_key(display_name))
+    if not isinstance(existing, dict):
+        return "new"
+    try:
+        wanted = _normalize_phone(phone_number)
+    except ValueError:
+        return "same"
+    try:
+        stored = _normalize_phone(str(existing.get("value", "")))
+    except ValueError:
+        return "change"
+    return "same" if stored == wanted else "change"
+
+
 def save_whatsapp_contact(display_name: str, phone_number: str, aliases: str = "") -> str:
     if not display_name or not display_name.strip():
         return "Kişi adı boş olamaz."
@@ -149,6 +169,9 @@ def save_whatsapp_contact(display_name: str, phone_number: str, aliases: str = "
         normalized_phone = _normalize_phone(phone_number)
     except ValueError as exc:
         return str(exc)
+    verb = "kaydedildi"
+    if contact_change_kind(display_name, phone_number) != "new":
+        verb = "güncellendi"
 
     alias_list = []
     if aliases and aliases.strip():
@@ -168,8 +191,11 @@ def save_whatsapp_contact(display_name: str, phone_number: str, aliases: str = "
     )
 
     if alias_list:
-        return f"{display_name.strip()} WhatsApp kişilerine kaydedildi. Takma adlar: {', '.join(alias_list)}"
-    return f"{display_name.strip()} WhatsApp kişilerine kaydedildi."
+        return (
+            f"{display_name.strip()} WhatsApp kişilerine {verb}. "
+            f"Takma adlar: {', '.join(alias_list)}"
+        )
+    return f"{display_name.strip()} WhatsApp kişilerine {verb}."
 
 
 def _copy_to_clipboard(text: str) -> None:
