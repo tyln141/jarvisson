@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from core import routines
+from core import feature_status, routines
 from core.dynamic_tools import ToolDef, object_schema
 
 STR = {"type": "STRING"}
@@ -38,8 +38,10 @@ def routine_propose(args: dict) -> str:
                                    max_runs_per_day=int(args.get("max_runs_per_day", 4)))
     except (routines.RoutineError, KeyError, TypeError, ValueError) as exc:
         return f"Hata: {exc}" if isinstance(exc, routines.RoutineError) else "Hata: Rutin tanımı geçersiz."
+    note = feature_status.closed_note("routines")
     return (f"Rutin '{routine.name}' ({routine.id}) onay bekliyor. Kullanıcı HUD'dan onaylayana kadar çalışmaz; "
-            f"her {routine.every_minutes} dk, günde en çok {routine.max_runs_per_day}.")
+            f"her {routine.every_minutes} dk, günde en çok {routine.max_runs_per_day}."
+            + (f" UYARI: {note}" if note else ""))
 
 
 def routine_list(args: dict) -> str:
