@@ -811,10 +811,12 @@ class JarvisLive:
                     future.set_result(bool(approved))
             loop.call_soon_threadsafe(_set)
 
-        self.ui.write_log(f"SYS: Onay bekleniyor — {request.tool}. HUD'daki ONAYLA düğmesine basın "
-                          "(sesli 'evet' geçerli değil).")
-        self.ui.request_approval(request.request_id, request.title, request.detail, _answer,
-                                 timeout_s=self.agent_core.broker.timeout_s)
+        self.ui.write_log(
+            f"SYS: Onay bekleniyor — {request.tool}. HUD'daki ONAYLA düğmesine "
+            "basın (sesli 'evet' geçerli değil).")
+        self.ui.request_approval(
+            request.request_id, request.title, request.detail, _answer,
+            timeout_s=self.agent_core.broker.timeout_s)
         try:
             return await future
         finally:
@@ -834,7 +836,15 @@ class JarvisLive:
         if self._paused or self._shutdown_requested.is_set():
             return
         self.agent_core.new_user_turn()
-        self.ui.write_log(f"Siz: {text}")
+        from core.attachments import split_context
+
+        visible, has_attachments = split_context(text)
+        if has_attachments:
+            # Attached file content is untrusted data: writes ask for approval
+            # until the next user turn.
+            self.agent_core.mark_untrusted("ek dosya içeriği")
+            visible = f"{visible}\n(+ ek dosya içeriği gönderildi)".strip()
+        self.ui.write_log(f"Siz: {visible}")
         if not self._loop or not self.session or self._stop_requested.is_set():
             with self._pending_text_lock:
                 self._pending_text.append(text)

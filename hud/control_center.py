@@ -88,13 +88,16 @@ class ControlCenter:
         style.configure("Horizontal.TProgressbar", troughcolor=BG, background=CYAN, bordercolor=EDGE,
                         lightcolor=CYAN, darkcolor=CYAN)
         style.configure("TCombobox", fieldbackground=BG, background=EDGE, foreground=TEXT)
-        # pending-approval banner (row 0): hidden until an approval is waiting, then always visible
+        # pending-approval banner (row 0): hidden until an approval waits
         self._build_approval_banner()
         # status strip
         self.status = tk.Label(win, text="", bg=BG, fg=MUTED, font=("Consolas", 9), anchor="w")
-        self.status.grid(row=1, column=0, columnspan=3, sticky="ew", padx=12, pady=(8, 0))
-        self.res_label = tk.Label(win, text="", bg=BG, fg=MUTED, font=("Consolas", 9), anchor="w")
-        self.res_label.grid(row=4, column=0, columnspan=3, sticky="ew", padx=12, pady=(0, 6))
+        self.status.grid(row=1, column=0, columnspan=3, sticky="ew", padx=12,
+                         pady=(8, 0))
+        self.res_label = tk.Label(win, text="", bg=BG, fg=MUTED, font=("Consolas", 9),
+                                  anchor="w")
+        self.res_label.grid(row=4, column=0, columnspan=3, sticky="ew", padx=12,
+                            pady=(0, 6))
         # left panel
         left = tk.Frame(win, bg=BG)
         left.grid(row=2, column=0, sticky="ns", padx=(10, 5), pady=8)
@@ -203,22 +206,26 @@ class ControlCenter:
 
     # ── pending approvals (HUD click is the only approval channel) ───────────
     def _build_approval_banner(self) -> None:
-        self.approval_banner = tk.Frame(self.win, bg=AMBER, highlightbackground=RED, highlightthickness=2)
-        self.approval_text = tk.Label(self.approval_banner, text="", bg=AMBER, fg="#1a1200", anchor="w",
-                                      justify="left", wraplength=760, font=("Segoe UI Semibold", 10))
+        banner = tk.Frame(self.win, bg=AMBER, highlightbackground=RED,
+                          highlightthickness=2)
+        self.approval_banner = banner
+        font = ("Segoe UI Semibold", 10)
+        self.approval_text = tk.Label(banner, text="", bg=AMBER, fg="#1a1200",
+                                      anchor="w", justify="left", wraplength=760,
+                                      font=font)
         self.approval_text.pack(side="left", fill="x", expand=True, padx=10, pady=6)
-        self.approval_deny_btn = tk.Button(self.approval_banner, text="REDDET", bg=EDGE, fg=RED, relief="flat",
-                                           font=("Segoe UI Semibold", 10), width=10,
-                                           command=lambda: self._answer_approval(False))
-        self.approval_allow_btn = tk.Button(self.approval_banner, text="ONAYLA", bg=EDGE, fg=GREEN, relief="flat",
-                                            font=("Segoe UI Semibold", 10), width=10,
-                                            command=lambda: self._answer_approval(True))
+        self.approval_deny_btn = tk.Button(
+            banner, text="REDDET", bg=EDGE, fg=RED, relief="flat", font=font,
+            width=10, command=lambda: self._answer_approval(False))
+        self.approval_allow_btn = tk.Button(
+            banner, text="ONAYLA", bg=EDGE, fg=GREEN, relief="flat", font=font,
+            width=10, command=lambda: self._answer_approval(True))
         self.approval_deny_btn.pack(side="right", padx=(4, 10), pady=6)
         self.approval_allow_btn.pack(side="right", padx=4, pady=6)
         self._banner_request_id = ""
 
     def refresh_approvals(self) -> None:
-        """Show the oldest pending approval in the banner (called on every change and every tick)."""
+        """Show the oldest pending approval in the banner (on every change and tick)."""
         items = self.vm.pending_approval_items()
         if not items:
             self._banner_request_id = ""
@@ -234,7 +241,8 @@ class ControlCenter:
                  + ("  ".join(lines) + "\n" if lines else "")
                  + "Sesli 'evet' geçerli değildir — ONAYLA düğmesine basın.")
         if not self.approval_banner.winfo_manager():
-            self.approval_banner.grid(row=0, column=0, columnspan=3, sticky="ew", padx=10, pady=(8, 0))
+            self.approval_banner.grid(row=0, column=0, columnspan=3, sticky="ew",
+                                      padx=10, pady=(8, 0))
 
     def _answer_approval(self, approved: bool) -> None:
         request_id = self._banner_request_id
@@ -256,7 +264,7 @@ class ControlCenter:
             self.entry.delete(0, "end")
             self.on_command(self.vm.compose_command(text))
 
-    # attachments: picker and drag-and-drop both end in ``attach`` (paths only)
+    # attachments: picker and drag-and-drop both end in ``attach``; read on send
     def _pick_files(self) -> None:
         paths = filedialog.askopenfilenames(parent=self.win, title="Eklenecek dosyaları seç")
         if paths:
@@ -265,10 +273,14 @@ class ControlCenter:
     def attach(self, paths) -> None:
         accepted, rejected = self.vm.attach_files(paths)
         if accepted:
-            self.add_chat(f"SYS: {len(accepted)} dosya eklendi (bir sonraki komutla yol olarak gider).")
+            self.add_chat(
+                f"SYS: {len(accepted)} dosya eklendi; komutu gönderdiğinizde içeriği "
+                "okunup Agent'a iletilir (çalışma alanı genişlemez).")
         if rejected:
-            self.add_chat(f"SYS: {len(rejected)} dosya eklenemedi (yok, klasör, gizli anahtar/.env "
-                          "benzeri veya sınır aşıldı).")
+            errors = self.vm.attach_errors
+            reasons = sorted({errors.get(p, "reddedildi") for p in rejected})
+            self.add_chat(
+                f"SYS: {len(rejected)} dosya eklenemedi ({'; '.join(reasons)}).")
 
     def _on_drop(self, data: str) -> None:
         self.attach(parse_drop_paths(data))

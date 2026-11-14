@@ -65,6 +65,14 @@ class ToolGateway:
         with self._taint_lock:
             self._tainted = True
 
+    def mark_untrusted(self, reason: str = "") -> None:
+        """Untrusted content (e.g. an attached file) entered the model context.
+
+        Write calls ask for approval until the next user turn.
+        """
+        self._mark_tainted()
+        self.audit.record("untrusted_input", reason=reason)
+
     # ── admission ───────────────────────────────────────────────────────────
     def begin(self, name: str, args: dict[str, Any] | None = None) -> str:
         """Legacy: validate + ledger only (no policy, no approval)."""
@@ -108,9 +116,11 @@ class ToolGateway:
             )
             if not approved:
                 raise ToolGatewayError(
-                    "Kullanıcı onaylamadı veya onay zaman aşımına uğradı; işlem yapılmadı. "
-                    "Onay yalnızca HUD'daki ONAYLA düğmesine basılarak verilir; sesli 'evet' geçerli değildir. "
-                    "Kullanıcıya düğmeye basması gerektiğini söyle ve işlemi kendiliğinden tekrar deneme."
+                    "Kullanıcı onaylamadı veya onay zaman aşımına uğradı; "
+                    "işlem yapılmadı. Onay yalnızca HUD'daki ONAYLA düğmesine "
+                    "basılarak verilir; sesli 'evet' geçerli değildir. "
+                    "Kullanıcıya düğmeye basması gerektiğini söyle ve işlemi "
+                    "kendiliğinden tekrar deneme."
                 )
 
         if decision.grant_id:

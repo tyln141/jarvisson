@@ -12,6 +12,7 @@ import time
 from collections import deque
 from typing import Any
 
+from core import attachments as attachments_mod
 from core.lifecycle import state_of_job
 from core.redaction import redact
 
@@ -39,11 +40,13 @@ def parse_drop_paths(data: str) -> list[str]:
 
 class HudViewModel:
     def __init__(self, runtime, ui=None, workspace=None, history: int = 200, agent_core=None,
-                 sampler=None) -> None:
+                 sampler=None, attachment_store=None) -> None:
         self.runtime, self.ui, self.workspace = runtime, ui, workspace
         self.agent_core, self.sampler = agent_core, sampler
+        self.attachment_store = attachment_store or attachments_mod.shared()
         self.chat: deque[str] = deque(maxlen=history)
         self.attachments: list[str] = []
+        self.attach_errors: dict[str, str] = {}
 
     def close(self) -> None:
         if self.sampler is not None:
@@ -146,26 +149,40 @@ class HudViewModel:
         rows = [str(text) for level, text in entries if levels is None or level in levels]
         return [redact(row, max_str=300) for row in rows[-limit:]]
 
-    # attachments (paths only; contents are never read here) ----------------------
+    # attachments: picking queues a path; content is read when the command is sent
     def attach_files(self, paths) -> tuple[list[str], list[str]]:
         accepted, rejected = [], []
+        self.attach_errors = {}
         for raw in paths:
             path = os.path.abspath(str(raw))
             name = os.path.basename(path)
-            if (not os.path.isfile(path) or SECRET_FILE_RE.match(name)
-                    or len(self.attachments) >= MAX_ATTACHMENTS):
+            reason = ""
+            if not os.path.isfile(path):
+                reason = "dosya bulunamadı veya klasör"
+            elif SECRET_FILE_RE.match(name) or attachments_mod.sensitive_reason(path):
+                reason = "hassas dosya (anahtar/.env/kimlik bilgisi benzeri)"
+            elif len(self.attachments) >= MAX_ATTACHMENTS:
+                reason = f"en fazla {MAX_ATTACHMENTS} dosya eklenebilir"
+            if reason:
                 rejected.append(path)
+                self.attach_errors[path] = reason
             elif path not in self.attachments:
                 self.attachments.append(path)
                 accepted.append(path)
         return accepted, rejected
 
     def compose_command(self, text: str) -> str:
+        """User text + a bounded, untrusted-data block with the files' content.
+
+        Reading happens here (the user pressed send = consent); only files sent
+        become readable by ``attachment_read``. The workspace roots stay untouched.
+        """
         if not self.attachments:
             return text
-        files = "; ".join(self.attachments)
-        self.attachments = []
-        return f"{text}\n[Ekli dosyalar (yalnızca yol): {files}]"
+        paths, self.attachments = self.attachments, []
+        block, errors = attachments_mod.build_context(self.attachment_store, paths)
+        self.attach_errors = dict(e.split(": ", 1) for e in errors if ": " in e)
+        return f"{text}\n{block}"
 
     # approvals -------------------------------------------------------------
     def pending_approvals(self) -> list[tuple[str, str]]:
@@ -174,10 +191,11 @@ class HudViewModel:
 
     def pending_approval_items(self) -> list[dict[str, str]]:
         meta = getattr(self.ui, "approval_meta", {}) if self.ui else {}
-        return [{"id": rid, "title": title, "detail": detail} for rid, (title, detail) in list(meta.items())]
+        return [{"id": rid, "title": title, "detail": detail}
+                for rid, (title, detail) in list(meta.items())]
 
     def resolve_approval(self, request_id: str, approved: bool) -> bool:
-        """HUD click on a pending approval (the only approval channel). False if it is gone."""
+        """HUD click on a pending approval (the only approval channel)."""
         resolver = getattr(self.ui, "resolve_approval", None)
         return bool(resolver(request_id, bool(approved))) if resolver else False
 
