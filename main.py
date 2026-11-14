@@ -811,8 +811,10 @@ class JarvisLive:
                     future.set_result(bool(approved))
             loop.call_soon_threadsafe(_set)
 
-        self.ui.write_log(f"SYS: Onay bekleniyor — {request.tool}")
-        self.ui.request_approval(request.request_id, request.title, request.detail, _answer)
+        self.ui.write_log(f"SYS: Onay bekleniyor — {request.tool}. HUD'daki ONAYLA düğmesine basın "
+                          "(sesli 'evet' geçerli değil).")
+        self.ui.request_approval(request.request_id, request.title, request.detail, _answer,
+                                 timeout_s=self.agent_core.broker.timeout_s)
         try:
             return await future
         finally:

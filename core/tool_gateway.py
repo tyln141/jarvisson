@@ -108,7 +108,9 @@ class ToolGateway:
             )
             if not approved:
                 raise ToolGatewayError(
-                    "Kullanıcı onaylamadı veya onay zaman aşımına uğradı; işlem yapılmadı."
+                    "Kullanıcı onaylamadı veya onay zaman aşımına uğradı; işlem yapılmadı. "
+                    "Onay yalnızca HUD'daki ONAYLA düğmesine basılarak verilir; sesli 'evet' geçerli değildir. "
+                    "Kullanıcıya düğmeye basması gerektiğini söyle ve işlemi kendiliğinden tekrar deneme."
                 )
 
         if decision.grant_id:

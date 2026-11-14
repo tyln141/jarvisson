@@ -1407,22 +1407,44 @@ class JarvisUI:
         self._dispatch_ui(self.sound.play_error)
 
     # ── Onay penceresi (Policy Engine / Approval Broker) ─────────────────────
-    def request_approval(self, request_id: str, title: str, detail: str, on_result):
+    def request_approval(self, request_id: str, title: str, detail: str, on_result,
+                         timeout_s: float | None = None):
         """Show an approval dialog. ``on_result(bool)`` is called exactly once
-        per user answer. Any thread may call this."""
-        self._dispatch_ui(self._show_approval_now, request_id, title, detail, on_result)
+        per user answer. Any thread may call this. ``timeout_s`` only drives the countdown
+        label; the broker enforces the real (fail-closed) timeout."""
+        self._dispatch_ui(self._show_approval_now, request_id, title, detail, on_result, timeout_s)
 
     def dismiss_approval(self, request_id: str):
         self._dispatch_ui(self._dismiss_approval_now, request_id)
 
-    def _show_approval_now(self, request_id, title, detail, on_result):
+    def resolve_approval(self, request_id: str, approved: bool) -> bool:
+        """Answer a pending approval from a HUD click (Control Center banner). Tk thread only.
+        Returns False when the request no longer exists, so a stale click can never approve."""
+        finish = self.__dict__.get("_approval_dialogs", {}).get(request_id)
+        if finish is None:
+            return False
+        finish(bool(approved))
+        return True
+
+    def _refresh_approval_banner(self):
+        center = getattr(self, "control_center", None)
+        refresh = getattr(center, "refresh_approvals", None)
+        if refresh is not None:
+            try:
+                refresh()
+            except tk.TclError:
+                pass
+
+    def _show_approval_now(self, request_id, title, detail, on_result, timeout_s=None):
         dialogs = self.__dict__.setdefault("_approval_dialogs", {})
+        if not self._visual:
+            self._wake_up_now()  # a minimized/hidden Control Center must not hide the question
         top = tk.Toplevel(self.root)
         top.title("JARVIS — Onay")
         top.configure(bg=C_BG)
         top.resizable(False, False)
         top.attributes("-topmost", True)
-        state = {"done": False}
+        state = {"done": False, "left": int(timeout_s) if timeout_s else None, "job": None}
 
         def finish(approved: bool):
             if state["done"]:
@@ -1430,6 +1452,11 @@ class JarvisUI:
             state["done"] = True
             dialogs.pop(request_id, None)
             self.__dict__.get("approval_meta", {}).pop(request_id, None)
+            if state["job"] is not None:
+                try:
+                    top.after_cancel(state["job"])
+                except tk.TclError:
+                    pass
             try:
                 top.destroy()
             except tk.TclError:
@@ -1438,11 +1465,28 @@ class JarvisUI:
                 on_result(bool(approved))
             except Exception as exc:
                 print(f"[UI] Onay geri çağrısı başarısız: {type(exc).__name__}: {exc}")
+            self._refresh_approval_banner()
 
         tk.Label(top, text=title, bg=C_BG, fg=C_ORG, font=font_body_bold(14),
                  anchor="w").pack(fill="x", padx=22, pady=(18, 6))
         tk.Label(top, text=detail, bg=C_BG, fg=C_TEXT, font=font_body(11),
-                 justify="left", anchor="w", wraplength=440).pack(fill="x", padx=22, pady=(0, 14))
+                 justify="left", anchor="w", wraplength=440).pack(fill="x", padx=22, pady=(0, 10))
+        tk.Label(top, text="Sesli 'evet' geçerli değildir — onay için ONAYLA düğmesine basın.",
+                 bg=C_BG, fg=C_GOLD, font=font_body_bold(10), justify="left", anchor="w",
+                 wraplength=440).pack(fill="x", padx=22, pady=(0, 4))
+        countdown = tk.Label(top, text="", bg=C_BG, fg=C_TEXT, font=font_body(10), anchor="w")
+        countdown.pack(fill="x", padx=22, pady=(0, 10))
+
+        def tick():
+            if state["done"]:
+                return
+            left = state["left"]
+            if left is not None:
+                countdown.config(text=f"Süre: {left} sn içinde yanıt verilmezse işlem iptal edilir.")
+                state["left"] = max(0, left - 1)
+            state["job"] = top.after(1000, tick)
+
+        tick()
         buttons = tk.Frame(top, bg=C_BG)
         buttons.pack(fill="x", padx=22, pady=(0, 18))
         deny_btn = tk.Button(buttons, text="REDDET", width=14, bg=C_DIM, fg=C_RED,
@@ -1471,6 +1515,11 @@ class JarvisUI:
         deny_btn.focus_set()  # Enter/Space never approves by default
         dialogs[request_id] = finish
         self.__dict__.setdefault("approval_meta", {})[request_id] = (title, detail)
+        try:
+            top.bell()  # audible cue: the user is probably talking, not looking at the screen
+        except tk.TclError:
+            pass
+        self._refresh_approval_banner()
 
     def _dismiss_approval_now(self, request_id):
         finish = self.__dict__.get("_approval_dialogs", {}).get(request_id)

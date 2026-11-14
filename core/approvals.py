@@ -21,11 +21,15 @@ class ApprovalRequest:
 
 Requester = Callable[[ApprovalRequest], Awaitable[bool]]
 
+# Time a person has to notice the HUD dialog and click ONAYLA (fail-closed on expiry).
+DEFAULT_TIMEOUT_S = 120.0
+
 
 class ApprovalBroker:
     """``request`` returns True only on an explicit approval."""
 
-    def __init__(self, requester: Requester | None = None, *, timeout_s: float = 60.0) -> None:
+    def __init__(self, requester: Requester | None = None, *,
+                 timeout_s: float = DEFAULT_TIMEOUT_S) -> None:
         self.requester = requester
         self.timeout_s = timeout_s
         self._pending: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Future]] = {}

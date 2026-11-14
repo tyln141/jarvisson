@@ -172,6 +172,15 @@ class HudViewModel:
         meta = getattr(self.ui, "approval_meta", {}) if self.ui else {}
         return [(title, detail) for title, detail in meta.values()]
 
+    def pending_approval_items(self) -> list[dict[str, str]]:
+        meta = getattr(self.ui, "approval_meta", {}) if self.ui else {}
+        return [{"id": rid, "title": title, "detail": detail} for rid, (title, detail) in list(meta.items())]
+
+    def resolve_approval(self, request_id: str, approved: bool) -> bool:
+        """HUD click on a pending approval (the only approval channel). False if it is gone."""
+        resolver = getattr(self.ui, "resolve_approval", None)
+        return bool(resolver(request_id, bool(approved))) if resolver else False
+
     # projects / memory / skills -------------------------------------------
     def projects(self) -> dict:
         roots = [str(r) for r in self.workspace.roots()] if self.workspace else []

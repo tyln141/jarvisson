@@ -82,20 +82,22 @@ class ControlCenter:
     def _build(self) -> None:
         win = self.win
         win.columnconfigure(1, weight=1)
-        win.rowconfigure(1, weight=1)
+        win.rowconfigure(2, weight=1)
         style = ttk.Style(win)
         style.theme_use("clam")
         style.configure("Horizontal.TProgressbar", troughcolor=BG, background=CYAN, bordercolor=EDGE,
                         lightcolor=CYAN, darkcolor=CYAN)
         style.configure("TCombobox", fieldbackground=BG, background=EDGE, foreground=TEXT)
-        # status strip (top)
+        # pending-approval banner (row 0): hidden until an approval is waiting, then always visible
+        self._build_approval_banner()
+        # status strip
         self.status = tk.Label(win, text="", bg=BG, fg=MUTED, font=("Consolas", 9), anchor="w")
-        self.status.grid(row=0, column=0, columnspan=3, sticky="ew", padx=12, pady=(8, 0))
+        self.status.grid(row=1, column=0, columnspan=3, sticky="ew", padx=12, pady=(8, 0))
         self.res_label = tk.Label(win, text="", bg=BG, fg=MUTED, font=("Consolas", 9), anchor="w")
-        self.res_label.grid(row=3, column=0, columnspan=3, sticky="ew", padx=12, pady=(0, 6))
+        self.res_label.grid(row=4, column=0, columnspan=3, sticky="ew", padx=12, pady=(0, 6))
         # left panel
         left = tk.Frame(win, bg=BG)
-        left.grid(row=1, column=0, sticky="ns", padx=(10, 5), pady=8)
+        left.grid(row=2, column=0, sticky="ns", padx=(10, 5), pady=8)
         self.chat_box = self._lbl_list(left, "Sohbet geçmişi", 9, width=34)
         self.prev_box = self._lbl_list(left, "Önceki görevler", 5, width=34)
         self.proj_box = self._lbl_list(left, "Projeler ve proje hafızası", 6, width=34)
@@ -128,7 +130,7 @@ class ControlCenter:
             tk.Button(prow, text=text, command=cmd, bg=EDGE, fg=TEXT, relief="flat").pack(side="left", padx=(0, 6))
         # center: orb + workspace
         center = tk.Frame(win, bg=BG)
-        center.grid(row=1, column=1, sticky="nsew", padx=5, pady=8)
+        center.grid(row=2, column=1, sticky="nsew", padx=5, pady=8)
         center.rowconfigure(1, weight=1)
         center.columnconfigure(0, weight=1)
         self.orb = tk.Canvas(center, bg=BG, height=210, highlightthickness=0)
@@ -150,7 +152,7 @@ class ControlCenter:
         self.preview.pack(fill="both", expand=True, padx=8, pady=8)
         # right panel: tabs (tasks / tools / logs) + approvals always visible
         right = tk.Frame(win, bg=BG)
-        right.grid(row=1, column=2, sticky="ns", padx=(5, 10), pady=8)
+        right.grid(row=2, column=2, sticky="ns", padx=(5, 10), pady=8)
         self.tabs = ttk.Notebook(right)
         self.tabs.pack(fill="x", pady=3)
         tasks_tab, tools_tab, logs_tab = (tk.Frame(self.tabs, bg=PANEL) for _ in range(3))
@@ -186,7 +188,7 @@ class ControlCenter:
         self.appr_box = self._lbl_list(right, "Onay bekleyenler", 3, width=40)
         # bottom control bar
         bar = tk.Frame(win, bg=PANEL, highlightbackground=EDGE, highlightthickness=1)
-        bar.grid(row=2, column=0, columnspan=3, sticky="ew", padx=10, pady=(0, 10))
+        bar.grid(row=3, column=0, columnspan=3, sticky="ew", padx=10, pady=(0, 10))
         self.entry = tk.Entry(bar, bg=BG, fg=TEXT, insertbackground=CYAN, relief="flat", font=("Segoe UI", 11))
         self.entry.pack(side="left", fill="x", expand=True, padx=10, pady=10)
         self.entry.bind("<Return>", self._submit)
@@ -198,6 +200,47 @@ class ControlCenter:
         self._enable_drop()
         for sequence in ("<Key>", "<Button-1>"):
             self.win.bind(sequence, lambda _e: self.preview_ctl.touch(), add="+")
+
+    # ── pending approvals (HUD click is the only approval channel) ───────────
+    def _build_approval_banner(self) -> None:
+        self.approval_banner = tk.Frame(self.win, bg=AMBER, highlightbackground=RED, highlightthickness=2)
+        self.approval_text = tk.Label(self.approval_banner, text="", bg=AMBER, fg="#1a1200", anchor="w",
+                                      justify="left", wraplength=760, font=("Segoe UI Semibold", 10))
+        self.approval_text.pack(side="left", fill="x", expand=True, padx=10, pady=6)
+        self.approval_deny_btn = tk.Button(self.approval_banner, text="REDDET", bg=EDGE, fg=RED, relief="flat",
+                                           font=("Segoe UI Semibold", 10), width=10,
+                                           command=lambda: self._answer_approval(False))
+        self.approval_allow_btn = tk.Button(self.approval_banner, text="ONAYLA", bg=EDGE, fg=GREEN, relief="flat",
+                                            font=("Segoe UI Semibold", 10), width=10,
+                                            command=lambda: self._answer_approval(True))
+        self.approval_deny_btn.pack(side="right", padx=(4, 10), pady=6)
+        self.approval_allow_btn.pack(side="right", padx=4, pady=6)
+        self._banner_request_id = ""
+
+    def refresh_approvals(self) -> None:
+        """Show the oldest pending approval in the banner (called on every change and every tick)."""
+        items = self.vm.pending_approval_items()
+        if not items:
+            self._banner_request_id = ""
+            if self.approval_banner.winfo_manager():
+                self.approval_banner.grid_remove()
+            return
+        first = items[0]
+        self._banner_request_id = first["id"]
+        extra = f"  (+{len(items) - 1} bekleyen daha)" if len(items) > 1 else ""
+        lines = str(first["detail"]).splitlines()[:2]
+        self.approval_text.config(
+            text=f"⚠ ONAY BEKLENİYOR: {first['title']}{extra}\n"
+                 + ("  ".join(lines) + "\n" if lines else "")
+                 + "Sesli 'evet' geçerli değildir — ONAYLA düğmesine basın.")
+        if not self.approval_banner.winfo_manager():
+            self.approval_banner.grid(row=0, column=0, columnspan=3, sticky="ew", padx=10, pady=(8, 0))
+
+    def _answer_approval(self, approved: bool) -> None:
+        request_id = self._banner_request_id
+        if request_id:
+            self.vm.resolve_approval(request_id, approved)
+        self.refresh_approvals()
 
     def _lbl_list(self, parent, title, height, width=30) -> tk.Listbox:
         frame = self._frame(parent, title)
@@ -472,6 +515,7 @@ class ControlCenter:
         self._skills = vm.skills()
         self._fill(self.skill_box, [f"{s['name']} [{s['state']}]" + (" ⚠" if s["warnings"] else "") for s in self._skills])
         self._fill(self.appr_box, [f"⏳ {title}" for title, _d in vm.pending_approvals()] or ["(bekleyen onay yok)"])
+        self.refresh_approvals()
         s = vm.status()
         mons = self.monitors_provider()
         self.monitor_menu.config(values=[str(m.index) for m in mons] or ["1"])
