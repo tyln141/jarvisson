@@ -1,0 +1,79 @@
+# HUD V2.1 — Aşama 0: denetim, bileşen haritası, çelişkiler (2026-11-14)
+
+Kaynak: `Desktop\JARVIS.pdf` (HUD V2.1 brief, 13 sayfa) + `örnek hud/` PNG + mevcut `hud/`.
+Önceki analiz: `hud-gap-and-plan.md` (PNG odaklı). Bu belge brief'e göre günceldir.
+Değişmezler: Tk 9.0, tek pencere, Voice Core arka planda, ToolGateway/policy/approval/audit
+atlanmaz, **sahte veri yok**, gerçek makine doğrulanmadan PASS yok.
+
+## 1. Bileşen haritası (brief → mevcut)
+
+Durum: ✅ var · 🟡 kısmen · ❌ yok. "Veri" = ViewModel/servis katmanında gerçek kaynak.
+
+### Ortak chrome (brief §2)
+| Bileşen | Durum | Veri | Not |
+|---|---|---|---|
+| A Sol navigation (11 menü, sürüm, bağlantı, profil) | ❌ | Menü modeli yeni; sürüm/bağlantı var | Aşama A |
+| B Üst status bar (JARVIS/Gemini/model/mic/hoparlör/proje/saat/bildirim/ayar) | 🟡 düz metin şerit | `status()` | Aşama A; mic/hoparlör "Not verified" |
+| C Sayfa içeriği (pencere yeniden oluşturulmadan) | ❌ tek sabit sayfa | — | Aşama A (sayfa kabı) |
+| D Sağ bilgi paneli (aç/kapat) | 🟡 sağ sütun (görev/araç/log + onay) | var | Aşama B: global panele taşı |
+| E Alt kontrol çubuğu (voice, mute, pause, emergency stop, aktif görev) | ✅ (komut kutusu + düğmeler) | var | Aktif görev sayısı + yanlış tıklama koruması eksik |
+
+### Sayfalar (brief §3–12)
+| Sayfa | Durum | Gerçek veri kaynağı | Eksik |
+|---|---|---|---|
+| Command Center | 🟡 orb + çalışma alanı + sütunlar | `status`, `resources`, görev/olay | AI Core Overview, Mission Timeline, Quick Actions, Recent Activity kartları |
+| AI Core | ❌ | `budget`, `live_usage`, `has_gemini_api_key`, `features` | Model/API/Usage sayfası; yalnızca Gemini gerçek |
+| Agents | ❌ | **Ajan kavramı yok**; yalnızca job lane'leri | "Not configured" + gerçek lane/görevler |
+| Tasks (Queue/Running/History) | 🟡 sağ sekmede | `active/queued/previous_tasks`, `task_detail`, pause/resume/cancel | Ayrı sayfa, öncelik değiştirme, tekrarla |
+| Tools (99) | 🟡 yalnızca ad listesi | `registry` (risk, taint), `discover()` | Kategori, durum, risk, test kanıtı |
+| Workspace | 🟡 sol panel | `projects`, `connect/disconnect`, attachments | Dosya gezgini, okuma geçmişi, risk nedeni gösterimi |
+| Knowledge Base | ❌ | `core/knowledge.py` (`status`, `search`) | Sayfa, yeniden indeksleme |
+| Memory | 🟡 sol panel | `memory_items/pending/approve/delete` | Arama/kapsam gösterimi sayfası |
+| Routines | 🟡 sol panel | `routines()`, `features.routines` | "Scheduler unavailable" gösterimi, geçmiş |
+| Activity Logs | 🟡 log sekmesi | `logs()`, audit JSONL | Filtre (tarih/tür/araç/risk), approval `outcome` görünümü |
+| Settings (9 alt bölüm) | ❌ | `app_config`, `features`, `secure_storage`, `engines.local.profile`, monitörler | Tamamı |
+
+### Settings (brief §13) — gerçek karşılık ve kısıt
+| Alt bölüm | Kullanılabilir gerçek altyapı | Kısıt / onay gerektiren |
+|---|---|---|
+| General | `app_config` | **Windows başlangıcı = repo dışı ayar → ayrı onay**, yapılmayacak |
+| Appearance | tema jetonları (yeni) | Light tema Aşama E |
+| AI & API | `secure_storage` (DPAPI), `has_gemini_api_key`, bütçe | **Bağlantı testi gerçek API çağrısı → ayrı onay**; anahtar asla gösterilmez/loglanmaz |
+| Voice | — | Cihaz listeleme/test gerçek mikrofon-hoparlöre dokunur → bu oturumda çalıştırılmaz, **NOT VERIFIED**; wake word yalnızca destekleniyorsa |
+| Location | `engines.local.profile` (manuel şehir) | Geocode ağ kullanır (zaten ayrı araç) |
+| Devices & Monitors | `monitors`, `pick_monitor_geometry`, preview | Ekran yakalama izni/önizleme gizliliği korunur |
+| Security & Permissions | policy, bekleyen onaylar, grants | **Varsayılanlar gevşetilmez**; yalnızca görüntüleme + mevcut güvenli kontroller |
+| Integrations | WhatsApp/YouTube/takvim araçları, `features` | Uygulanmamışlar "Not Implemented" |
+| Diagnostics & About | sürüm, git, test sayısı | Rapor hassas veri içermez; ayarları sıfırla = onaylı eylem |
+
+### Ek özellikler
+| Özellik | Durum | Not |
+|---|---|---|
+| Approvals banner/modal/geri sayım | ✅ (P0) | Modal alanları (geri alınabilirlik, rollback) eksik; bildirim tepsisi yok |
+| Approval `outcome` görünümü | ❌ | Veri hazır (P1-6 audit); Activity Logs'ta gösterilecek |
+| Global search / Ctrl+K | ❌ | Riskli action → onay akışı; sır indekslenmez |
+| Customizable dashboard | ❌ | Onay/güvenlik bileşenleri gizlenemez (kural) |
+| Component-level status | ❌ | Aşama A'da saf mantık + üst çubuk |
+
+## 2. Brief ile gerçek arasındaki çelişkiler / karar gerektirenler
+1. **Sayım:** §19 "14 ana bölüm" diyor; §2 menüsü 11 öğe. 11 esas alındı.
+2. **Agents:** kodda ajan yok. Sayfa yalnızca gerçek job lane/görevleri gösterir; ajan kartı çizilmez → "Not configured".
+3. **Provider:** yalnızca Gemini uygulanmış (`providers-status.md`). Diğerleri seçilebilir gösterilmez.
+4. **Gerçek API / cihaz / repo dışı ayar** gerektiren Settings eylemleri (bağlantı testi, ses cihazı testi, Windows başlangıcı) CLAUDE.md gereği ayrı onay ister; arayüzde "Test için onay gerekli / Not verified" olarak durur.
+5. **Tools durumu:** brief "son kullanım/son hata/test durumu" ister; çalışma zamanında test durumu yok. Registry sayıları ve risk sınıfı gerçektir; test kanıtı yoksa "Data unavailable".
+6. **§6'daki dry-run cümlesi** bozuk ifade; P1-2 davranışı esas (yalnızca literal `False` gerçek girdidir).
+7. **Sıcaklık:** sampler yalnızca CPU/RAM/GPU/VRAM verir; sıcaklık güvenilir kaynak yok → gösterilmez.
+8. **Acil durdur yanlış tıklama koruması** ile hız çelişir. Öneri (Aşama D): tek tıkla "armed" (2 sn) + ikinci tıkla; klavye kestirmesi tek basış kalır. Karar kullanıcıda.
+9. **Marka dili:** brief İngilizce etiket ("Not verified") + Türkçe metin karışık; arayüzde Türkçe metin + brief'in standart durum etiketleri (İngilizce) birlikte kullanılacak.
+10. **Mevcut sol/sağ panellerdeki tüm eylemler** (onay, ek, proje, skill, hafıza, rutin) korunur; yeniden konumlandırılır, silinmez.
+
+## 3. Uygulama sırası (brief §19) ve bu dalın kapsamı
+| Aşama | İçerik | Durum |
+|---|---|---|
+| 0 | Denetim (bu belge) | ✅ |
+| A | Tema jetonları, component-level status mantığı, nav modeli + sol navigation, üst status bar, sayfa kabı, alt çubuk | bu dalda |
+| B | Sayfalar (11) gerçek veriye | planlı |
+| C | Settings (9) | planlı |
+| D | Safety UX (modal alanları, bildirim tepsisi, acil durdur koruması, outcome görünümü) | planlı |
+| E | Search/palette, dashboard, light tema | planlı |
+| F | Gerçek makine doğrulaması (resize, çift monitör, DPI, cihaz), performans, sahte-veri taraması | **kullanıcı makinesi gerekir** |
