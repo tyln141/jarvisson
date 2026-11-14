@@ -15,13 +15,15 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from . import nav, theme
 from .preview import PreviewController, describe_monitor, mss_grabber
 from .resources import format_resources
 from .viewmodel import HudViewModel, parse_drop_paths
 
-BG, PANEL, EDGE = "#050b16", "#0a1424", "#12304a"
-CYAN, CYAN_DIM, TEXT, MUTED = "#22d3ee", "#0e7490", "#d6f3fb", "#6b8799"
-GREEN, AMBER, RED = "#34d399", "#fbbf24", "#f87171"
+BG, PANEL, EDGE = theme.BG, theme.PANEL, theme.EDGE
+CYAN, CYAN_DIM, TEXT, MUTED = theme.ELECTRIC, theme.SELECT, theme.TEXT, theme.MUTED
+GREEN, AMBER, RED = theme.SUCCESS, theme.WARNING, theme.DANGER
+NAV_WIDTH = 220
 STATE_COLOR = {"LISTENING": CYAN, "SPEAKING": GREEN, "THINKING": AMBER, "ERROR": RED, "PAUSED": MUTED}
 REFRESH_MS = 1000
 
@@ -91,16 +93,25 @@ class ControlCenter:
         # pending-approval banner (row 0): hidden until an approval waits
         self._build_approval_banner()
         # status strip
-        self.status = tk.Label(win, text="", bg=BG, fg=MUTED, font=("Consolas", 9), anchor="w")
-        self.status.grid(row=1, column=0, columnspan=3, sticky="ew", padx=12,
-                         pady=(8, 0))
+        self._build_top_bar()
+        self._build_nav()
+        self.page_host = tk.Frame(win, bg=BG)
+        self.page_host.grid(row=2, column=1, sticky="nsew")
+        self.page_host.columnconfigure(0, weight=1)
+        self.page_host.rowconfigure(0, weight=1)
+        self.pages: dict[str, tk.Frame] = {}
+        # Command Center page: the existing three-column content, unchanged
+        cc = tk.Frame(self.page_host, bg=BG)
+        self.pages["command_center"] = cc
+        cc.columnconfigure(1, weight=1)
+        cc.rowconfigure(0, weight=1)
         self.res_label = tk.Label(win, text="", bg=BG, fg=MUTED, font=("Consolas", 9),
                                   anchor="w")
-        self.res_label.grid(row=4, column=0, columnspan=3, sticky="ew", padx=12,
+        self.res_label.grid(row=4, column=0, columnspan=2, sticky="ew", padx=12,
                             pady=(0, 6))
         # left panel
-        left = tk.Frame(win, bg=BG)
-        left.grid(row=2, column=0, sticky="ns", padx=(10, 5), pady=8)
+        left = tk.Frame(cc, bg=BG)
+        left.grid(row=0, column=0, sticky="ns", padx=(10, 5), pady=8)
         self.chat_box = self._lbl_list(left, "Sohbet geçmişi", 9, width=34)
         self.prev_box = self._lbl_list(left, "Önceki görevler", 5, width=34)
         self.proj_box = self._lbl_list(left, "Projeler ve proje hafızası", 6, width=34)
@@ -132,8 +143,8 @@ class ControlCenter:
                           ("Bağlantıyı kaldır", self._disconnect_selected_project)):
             tk.Button(prow, text=text, command=cmd, bg=EDGE, fg=TEXT, relief="flat").pack(side="left", padx=(0, 6))
         # center: orb + workspace
-        center = tk.Frame(win, bg=BG)
-        center.grid(row=2, column=1, sticky="nsew", padx=5, pady=8)
+        center = tk.Frame(cc, bg=BG)
+        center.grid(row=0, column=1, sticky="nsew", padx=5, pady=8)
         center.rowconfigure(1, weight=1)
         center.columnconfigure(0, weight=1)
         self.orb = tk.Canvas(center, bg=BG, height=210, highlightthickness=0)
@@ -154,8 +165,8 @@ class ControlCenter:
                                 "bir görüntüsü yalnızca bu pencerede gösterilir; kaydedilmez, gönderilmez.")
         self.preview.pack(fill="both", expand=True, padx=8, pady=8)
         # right panel: tabs (tasks / tools / logs) + approvals always visible
-        right = tk.Frame(win, bg=BG)
-        right.grid(row=2, column=2, sticky="ns", padx=(5, 10), pady=8)
+        right = tk.Frame(cc, bg=BG)
+        right.grid(row=0, column=2, sticky="ns", padx=(5, 10), pady=8)
         self.tabs = ttk.Notebook(right)
         self.tabs.pack(fill="x", pady=3)
         tasks_tab, tools_tab, logs_tab = (tk.Frame(self.tabs, bg=PANEL) for _ in range(3))
@@ -191,7 +202,7 @@ class ControlCenter:
         self.appr_box = self._lbl_list(right, "Onay bekleyenler", 3, width=40)
         # bottom control bar
         bar = tk.Frame(win, bg=PANEL, highlightbackground=EDGE, highlightthickness=1)
-        bar.grid(row=3, column=0, columnspan=3, sticky="ew", padx=10, pady=(0, 10))
+        bar.grid(row=3, column=0, columnspan=2, sticky="ew", padx=10, pady=(0, 10))
         self.entry = tk.Entry(bar, bg=BG, fg=TEXT, insertbackground=CYAN, relief="flat", font=("Segoe UI", 11))
         self.entry.pack(side="left", fill="x", expand=True, padx=10, pady=10)
         self.entry.bind("<Return>", self._submit)
@@ -200,9 +211,97 @@ class ControlCenter:
                                   ("Proje bağla", self._connect_project, CYAN), ("ACİL DURDUR", self.on_stop, RED)):
             tk.Button(bar, text=text, command=cmd or (lambda: None), bg=EDGE, fg=colour, relief="flat",
                       font=("Segoe UI Semibold", 9)).pack(side="left", padx=4, pady=10)
+        self._build_placeholder_pages()
+        self.show_page(nav.DEFAULT_PAGE)
         self._enable_drop()
         for sequence in ("<Key>", "<Button-1>"):
             self.win.bind(sequence, lambda _e: self.preview_ctl.touch(), add="+")
+
+    # ── shell: top bar, navigation, pages (HUD V2.1 phase A) ─────────────────
+    def _build_top_bar(self) -> None:
+        bar = tk.Frame(self.win, bg=theme.SECONDARY, highlightbackground=EDGE,
+                       highlightthickness=1)
+        bar.grid(row=1, column=0, columnspan=2, sticky="ew", padx=10, pady=(8, 0))
+        self.top_bar = bar
+        tk.Label(bar, text="JARVIS", bg=theme.SECONDARY, fg=CYAN,
+                 font=(theme.FONT, 11, "bold")).pack(side="left", padx=(12, 8), pady=6)
+        self.health_label = tk.Label(bar, text="● …", bg=theme.SECONDARY, fg=MUTED,
+                                     font=(theme.FONT, 10, "bold"), cursor="hand2")
+        self.health_label.pack(side="left", padx=8)
+        self.health_label.bind("<Button-1>", lambda _e: self._show_component_details())
+        self.clock_label = tk.Label(bar, text="", bg=theme.SECONDARY, fg=TEXT,
+                                    font=(theme.FONT, 10))
+        self.clock_label.pack(side="right", padx=12)
+        self.status = tk.Label(bar, text="", bg=theme.SECONDARY, fg=MUTED,
+                               font=(theme.FONT_MONO, 9), anchor="w")
+        self.status.pack(side="left", fill="x", expand=True, padx=8)
+
+    def _build_nav(self) -> None:
+        side = tk.Frame(self.win, bg=theme.SECONDARY, width=NAV_WIDTH,
+                        highlightbackground=EDGE, highlightthickness=1)
+        side.grid(row=2, column=0, sticky="ns", padx=(10, 0), pady=8)
+        side.grid_propagate(False)
+        self.nav_frame = side
+        self.nav_buttons: dict[str, tk.Button] = {}
+        for item in nav.NAV_ITEMS:
+            label = item.title if item.implemented else f"{item.title}  ·  yakında"
+            button = tk.Button(
+                side, text=label, anchor="w", relief="flat", bd=0, padx=14, pady=7,
+                bg=theme.SECONDARY, fg=TEXT if item.implemented else MUTED,
+                activebackground=theme.PANEL, activeforeground=TEXT,
+                font=(theme.FONT, 10), command=lambda k=item.key: self.show_page(k))
+            button.pack(fill="x", padx=6, pady=1)
+            self.nav_buttons[item.key] = button
+        self.current_page = ""
+
+    def _build_placeholder_pages(self) -> None:
+        for item in nav.NAV_ITEMS:
+            if item.key in self.pages:
+                continue
+            page = tk.Frame(self.page_host, bg=BG)
+            tk.Label(page, text=item.title, bg=BG, fg=TEXT,
+                     font=(theme.FONT, 16, "bold")).pack(anchor="w", padx=24, pady=(24, 4))
+            tk.Label(page, text=item.purpose, bg=BG, fg=MUTED,
+                     font=(theme.FONT, 10)).pack(anchor="w", padx=24)
+            tk.Label(
+                page, justify="left", wraplength=620, bg=BG, fg=theme.WARNING,
+                font=(theme.FONT, 10),
+                text="Not implemented — bu sayfa henüz yapılmadı (HUD V2.1 sonraki "
+                     "aşaması). Gerçek veri bağlanmadan sahte içerik gösterilmez; "
+                     "onay bandı ve alt kontrol çubuğu bu sayfada da çalışır."
+            ).pack(anchor="w", padx=24, pady=16)
+            self.pages[item.key] = page
+
+    def show_page(self, key: str) -> None:
+        """Swap the visible page inside the SAME window (never opens a window)."""
+        if key not in self.pages:
+            return
+        for name, page in self.pages.items():
+            if name == key:
+                page.grid(row=0, column=0, sticky="nsew")
+            else:
+                page.grid_remove()
+        self.current_page = key
+        for name, button in self.nav_buttons.items():
+            item = nav.item(name)
+            built = item is not None and item.implemented
+            active = name == key
+            button.config(bg=theme.PRIMARY if active else theme.SECONDARY,
+                          fg=TEXT if active or built else MUTED)
+
+    def _refresh_health(self) -> None:
+        data = self.vm.component_status()
+        overall = data["overall"]
+        self._component_lines = [
+            f"{c.label}: {c.state} — {c.detail}" for c in data["components"]]
+        self.health_label.config(
+            text=f"● {overall.label}", fg=theme.LEVEL_COLOR.get(overall.level, MUTED))
+        self.clock_label.config(text=time.strftime("%d.%m.%Y  %H:%M"))
+
+    def _show_component_details(self) -> None:
+        lines = getattr(self, "_component_lines", [])
+        messagebox.showinfo("Sistem durumu (bileşen bazlı)",
+                            "\n".join(lines) or "Veri yok", parent=self.win)
 
     # ── pending approvals (HUD click is the only approval channel) ───────────
     def _build_approval_banner(self) -> None:
@@ -241,7 +340,7 @@ class ControlCenter:
                  + ("  ".join(lines) + "\n" if lines else "")
                  + "Sesli 'evet' geçerli değildir — ONAYLA düğmesine basın.")
         if not self.approval_banner.winfo_manager():
-            self.approval_banner.grid(row=0, column=0, columnspan=3, sticky="ew",
+            self.approval_banner.grid(row=0, column=0, columnspan=2, sticky="ew",
                                       padx=10, pady=(8, 0))
 
     def _answer_approval(self, approved: bool) -> None:
@@ -538,6 +637,7 @@ class ControlCenter:
             fg={"warn": AMBER, "stop": RED}.get(s["budget_level"], MUTED))
         self.res_label.config(text=format_resources(s["resources"]),
                               fg=AMBER if s["resources"].get("stale") else MUTED)
+        self._refresh_health()
         self._update_preview()
 
     @staticmethod

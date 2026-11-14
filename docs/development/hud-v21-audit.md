@@ -77,3 +77,23 @@ Durum: ✅ var · 🟡 kısmen · ❌ yok. "Veri" = ViewModel/servis katmanında
 | D | Safety UX (modal alanları, bildirim tepsisi, acil durdur koruması, outcome görünümü) | planlı |
 | E | Search/palette, dashboard, light tema | planlı |
 | F | Gerçek makine doğrulaması (resize, çift monitör, DPI, cihaz), performans, sahte-veri taraması | **kullanıcı makinesi gerekir** |
+
+## 4. Aşama A durumu (wp/hud-v21-shell)
+Yapıldı: `hud/theme.py` (brief jetonları, birebir), `hud/nav.py` (11 menü, `implemented` gerçeği),
+`hud/components.py` (7 bileşen + "en kötü bileşen" birleştirmesi; asla "Optimal" üretmez),
+`HudViewModel.component_status()` (gerçek okumalar; okunamayan `None`), ControlCenter kabuğu
+(üst bar + sağlık etiketi + sol navigation + sayfa kabı; tek pencere, sayfa değişiminde pencere açılmaz;
+onay bandı ve alt çubuk her sayfada). Yalnızca Command Center sayfası yapılı; diğer 10 sayfa
+"Not implemented" yer tutucusu (sahte veri yok).
+
+Bilinçli olarak yapılmadı (sonraki aşamalar): sağ bilgi panelinin global chrome'a taşınması,
+alt çubukta aktif görev sayacı, acil durdur yanlış tıklama koruması, bildirim tepsisi,
+sayfaların gerçek veriye bağlanması, Settings, arama/dashboard.
+
+**Doğrulanmadı (NOT VERIFIED):** gerçek ekranda görünüm/hizalama, yeniden boyutlandırma, çift monitör,
+DPI. Testler yalnızca Tk widget durumunu ve mantığı doğrular.
+
+Not: `tests/test_hud_phase4.py::test_close_stops_sampler_preview_and_timers_and_is_idempotent`
+belirli modül kombinasyonlarında (`test_single_window test_p0_approval test_hud test_hud_phase4
+test_p0_startup` birlikte) başka testlerin sızdırdığı `hud-resources` thread'i yüzünden düşer;
+bu aşamadan bağımsız (değişiklik stash'lenince de düşüyor). Tam suite sırasında geçer.

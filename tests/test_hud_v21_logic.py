@@ -6,6 +6,7 @@ Pure logic, no Tk.  The status rules encode the brief's "no fake green" rule.
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -75,7 +76,7 @@ class NavTests(unittest.TestCase):
 
 
 def signals(**kw):
-    base = dict(
+    base: dict[str, Any] = dict(
         ui_state="LISTENING",
         api_key_present=True,
         muted=False,
@@ -88,7 +89,7 @@ def signals(**kw):
         storage_free_gb=50.0,
     )
     base.update(kw)
-    return components.Signals(**base)
+    return components.Signals(**base)  # type: ignore[arg-type]
 
 
 def by_key(items):
