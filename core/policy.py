@@ -7,6 +7,8 @@ Rules (first match wins):
 0. L0 advisor     -> deny anything above ``read``.
 1. ``critical``  -> always confirm (never disabled by the rollback flag).
 2. policy disabled (rollback flag) -> allow.
+2b. desktop dry-run preview (``desktop_act``/``desktop_launch_app`` unless
+   ``dry_run`` is literally False) -> allow as ``read``; no input is sent.
 3. ``high``      -> confirm.
 4. externally visible / destructive calls (WhatsApp send, delete_*) -> confirm.
 5. ``write`` while the context is *tainted* (untrusted screen/web content was
@@ -42,6 +44,19 @@ def _truthy(value: Any) -> bool:
     if isinstance(value, str):
         return value.strip().lower() in {"1", "true", "yes", "y", "evet"}
     return bool(value)
+
+
+DESKTOP_INPUT_TOOLS = frozenset({"desktop_act", "desktop_launch_app"})
+
+
+def is_desktop_preview(name: str, args: dict[str, Any]) -> bool:
+    """True when a desktop input tool runs as a harmless dry-run preview.
+
+    Mirrors the handlers exactly (``args.get("dry_run", True) is not False``):
+    only a literal ``False`` makes the call real, so any doubt stays a preview
+    on the handler side and the policy can never be looser than the handler.
+    """
+    return name in DESKTOP_INPUT_TOOLS and args.get("dry_run", True) is not False
 
 
 def external_effect_reason(name: str, args: dict[str, Any]) -> str:
@@ -93,6 +108,9 @@ class PolicyEngine:
             return Decision("confirm", "Kritik işlem", risk)
         if not self.enforce:
             return Decision("allow", "Politika kapalı (policy_enforce=0)", risk)
+        if is_desktop_preview(spec.name, args):
+            # dry-run uses a no-input backend: nothing is launched or sent.
+            return Decision("allow", "Masaüstü önizlemesi (dry_run): girdi gönderilmez", "read")
         if risk == "high":
             return Decision("confirm", "Yüksek riskli işlem", risk)
         reason = external_effect_reason(spec.name, args)

@@ -214,14 +214,14 @@ TOOLS = [
 
     ToolDef("desktop_launch_app",
             "Kayıtlı düzenleme programını (list_editing_apps anahtarı, örn. premiere_pro) başlatır. "
-            "Varsayılan dry_run=true: hiçbir şey başlatmaz. Gerçek başlatma için dry_run=false (HUD onayı ister).",
+            "Varsayılan dry_run=true: hiçbir şey başlatmaz, onay istemez. Gerçek başlatma için dry_run=false (HUD onayı ister).",
             object_schema({"app": STR, "dry_run": BOOL}, ["app"]), desktop_launch_app, risk="high", timeout_s=30),
     ToolDef("desktop_act",
             "Kayıtlı bir programın ön plandaki penceresine tıklama/yazma/kısayol gönderir. actions: "
             "{kind: click|type|hotkey, x, y, text, keys, label, expect_title, verify_title, verify_file} "
             "listesi. Pencere/monitör her eylemden önce doğrulanır; expect_title eylemden ÖNCE ön plan pencere "
             "başlığında aranır, verify_title/verify_file eylemden SONRA sonucu doğrular; uyuşmazlıkta durur. "
-            "Varsayılan dry_run=true. Gerçek giriş için dry_run=false (HUD onayı) ve ilk eylemde expect_title şart.",
+            "Varsayılan dry_run=true (önizleme, onay istemez). Gerçek giriş için dry_run=false (HUD onayı) ve ilk eylemde expect_title şart.",
             object_schema({"app": STR, "monitor": INT, "dry_run": BOOL, "actions": {
                 "type": "ARRAY", "items": object_schema({
                     "kind": STR, "x": INT, "y": INT, "text": STR, "label": STR, "expect_title": STR,
